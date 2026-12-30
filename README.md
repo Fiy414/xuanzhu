@@ -5,6 +5,36 @@
 > 当前版本：**V2.0** · 开源协议：**Apache License 2.0** · 作者：Fiy
 > 版本保留：**V1.0**（首个正式版本）与 **V2.0**（当前最新版本）；中间迭代内容已合并进 V2.0。
 
+## 效果展示
+
+<p align="center">
+  <img src="%E6%95%88%E6%9E%9C%E5%9B%BE/V2.0/V2.0_%E6%8A%BD%E7%AD%BE%E6%B5%81%E7%A8%8B_%E5%AE%9E%E6%8B%8D.png" width="820" alt="V2.0 主界面、今日事、许愿符与抽签流程实拍"><br>
+  <sub>V2.0 实拍：主界面 · 今日事 · 许愿符 · 抽签流程</sub>
+</p>
+
+<p align="center">
+  <img src="%E6%95%88%E6%9E%9C%E5%9B%BE/V2.0/V2.0_%E4%B8%8A%E9%A6%99_%E8%BF%9E%E7%BB%AD%E9%A6%99%E8%BA%AB%E4%B8%8E%E7%9B%98%E9%A6%99.png" width="820" alt="V2.0 上香：连续香身与盘香造型"><br>
+  <sub>V2.0 上香：连续香身与盘香造型</sub>
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="%E6%95%88%E6%9E%9C%E5%9B%BE/V2.0/V2.0_%E8%AE%BE%E7%BD%AE_%E5%85%AB%E7%A7%8D%E9%A6%99%E5%9E%8B.png" width="390" alt="V2.0 设置：八种香型"><br>
+      <sub>设置 · 八种香型</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="%E6%95%88%E6%9E%9C%E5%9B%BE/V2.0/V2.0_%E8%AE%BE%E7%BD%AE_%E7%AD%BE%E8%B0%B1%E4%B8%8E%E6%96%B9%E5%BC%8F.png" width="390" alt="V2.0 设置：签谱与抽签方式"><br>
+      <sub>设置 · 签谱与抽签方式</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="%E6%95%88%E6%9E%9C%E5%9B%BE/V2.0/V2.0_%E9%80%8F%E6%98%8E%E8%83%8C%E6%99%AF_%E7%BF%BB%E9%9D%A2.gif" width="180" alt="透明背景抽签翻面动画"><br>
+  <sub>透明背景抽签翻面动画（GIF）</sub>
+</p>
+
 ## 主要功能
 
 - **桌面悬浮画廊**：支持内置 10 张霸气关公原图、本地文件夹图源与自定义 1–20 号图片（可勾选哪些显示在右键菜单，默认前 5 张）；自动轮播、手动切换、暂停与固定显示。
