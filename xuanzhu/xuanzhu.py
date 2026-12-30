@@ -7,8 +7,11 @@
 
 版本号规则：V主版本.次版本；小改动（1–3 处）升次版本 V1.1 / V1.2，大改动（4–5 处以上或大量增删）升主版本 V2.0 / V4.0。
 """
+import base64
 import copy
 import ctypes
+import zlib
+import datetime
 import functools
 import hashlib
 import io
@@ -42,22 +45,23 @@ CREATOR = "Fiy"                      # 创作者署名，仅在设置页底部�
 FEEDBACK_QQ = "10624736"
 FEEDBACK_LINE = f"更多反馈联系QQ {FEEDBACK_QQ}"
 CREDIT_LINE = f"创作者：{CREATOR} · {FEEDBACK_LINE}"
-VERSION = "1.0"
+VERSION = "2.0"
 VERSION_TAG = f"V{VERSION}"
 APP_TITLE_FULL = f"{APP_TITLE} {VERSION_TAG}"
 
-# 壁纸连续三击的上香仪式时长（秒）：双手持香 → 两拜 → 插炉 → 停顿 → 三支香错峰烧完 → 香炉余烟慢慢淡出
+# 壁纸连续双击的上香仪式时长（秒）：双手持香 → 两拜 → 插炉 → 停顿 → 三支香错峰烧完 → 香炉余烟慢慢淡出
 INCENSE_RITUAL_TOTAL = 7.0
 
-# 上香仪式可选香型（设置 → 特效与挂件）：素雅细香 / 红金线香（默认）/ 白檀细香 / 沉香木香 / 紫檀贡香 / 龙纹大香 / 鎏金檀香
+# 上香仪式可选香型（设置 → 特效与挂件）：7 种连续线香 + 1 种环绕型盘香；线香全部是一整条连续香身，不做分段
 INCENSE_STYLES = [
-    {"id": "suya", "name": "素雅细香", "desc": "常见线香 · 细而朴素、烟轻雅致", "w": 2.2, "gap": 5.2, "len": 0.94},
-    {"id": "hongjin", "name": "红金线香", "desc": "传统红底描金 · 喜庆庄重", "w": 3.6, "gap": 7.2, "len": 1.00},
-    {"id": "baitan", "name": "白檀细香", "desc": "清雅白檀 · 奶白香身配淡金纹", "w": 3.0, "gap": 6.4, "len": 0.98},
-    {"id": "chenxiang", "name": "沉香木香", "desc": "品质上乘 · 沉香色润、细金箍", "w": 4.3, "gap": 8.2, "len": 1.02},
-    {"id": "zitan", "name": "紫檀贡香", "desc": "名贵紫檀 · 深紫香身描金纹", "w": 4.8, "gap": 9.0, "len": 1.04},
-    {"id": "longwen", "name": "龙纹大香", "desc": "夸张粗壮 · 朱红盘金龙纹", "w": 7.2, "gap": 13.0, "len": 1.08},
-    {"id": "liujin", "name": "鎏金檀香", "desc": "华丽鎏金 · 檀香配翠玉珠", "w": 5.0, "gap": 9.6, "len": 1.04},
+    {"id": "suya", "name": "素雅细香", "desc": "连续原木细香 · 细而朴素、烟火清雅", "w": 2.2, "gap": 5.2, "len": 0.94},
+    {"id": "hongjin", "name": "红金线香", "desc": "通体朱红 · 连续香身、烟轻而直", "w": 3.6, "gap": 7.2, "len": 1.00},
+    {"id": "baitan", "name": "白檀细香", "desc": "通体奶白 · 细密檀木纹理", "w": 3.0, "gap": 6.4, "len": 0.98},
+    {"id": "chenxiang", "name": "沉香木香", "desc": "深褐沉香 · 通体油润木纹", "w": 4.3, "gap": 8.2, "len": 1.02},
+    {"id": "zitan", "name": "紫檀贡香", "desc": "深紫紫檀 · 通体细木纹", "w": 4.8, "gap": 9.0, "len": 1.04},
+    {"id": "longwen", "name": "龙纹大香", "desc": "加粗大香 · 通体云龙暗纹", "w": 7.2, "gap": 13.0, "len": 1.08},
+    {"id": "liujin", "name": "鎏金檀香", "desc": "通体鎏金 · 细腻金粉微光", "w": 5.0, "gap": 9.6, "len": 1.04},
+    {"id": "panxiang", "name": "盘香", "desc": "环绕型 · 吊挂盘旋燃烧（独立形态）", "w": 5.0, "gap": 7.0, "len": 0.84},
 ]
 INCENSE_STYLE_IDS = [s["id"] for s in INCENSE_STYLES]
 
@@ -466,19 +470,42 @@ def set_frame_glow(enabled: bool):
     global FRAME_GLOW
     FRAME_GLOW = bool(enabled)
 
-# 鼠标悬停时显示 5 个快捷按钮（悬浮在画框外上方居中）；其余功能统一在鼠标右键菜单
+# 鼠标悬停快捷按钮：所有可选项（V2.6 扩展为 13 项，默认仍显示常用的 5 项）；上一张/下一张用图标节省宽度
 TOOLBAR_ACTIONS = [
-    ("prev", "上一张", "◀ 上一张"),
+    ("prev", "上一张（图标按钮）", "上一张"),
     ("pause", "暂停 / 继续轮播", "暂停"),
-    ("next", "下一张", "下一张 ▶"),
+    ("next", "下一张（图标按钮）", "下一张"),
+    ("source", "切换图源 / 播放文件夹", "图源"),
     ("topmost", "置顶 / 取消置顶（小钉：金色=压在一切窗口前，灰色=只贴桌面）", "置顶"),
-    ("hide", "关闭（最小化到任务栏托盘图标）", "关闭"),
+    ("pin", "定格当前画面（暂停并固定这张，不参与轮播）", "定格"),
+    ("wallpaper", "设为桌面壁纸", "壁纸"),
+    ("lock", "锁定窗口位置（拖不动）", "锁定"),
+    ("text", "悬停时显示作品标题与来源", "文字"),
+    ("collect", "收藏这张到收藏夹", "收藏"),
+    ("settings", "打开设置", "设置"),
+    ("hide", "关闭（最小化到任务栏托盘图标）", "隐藏"),
+    ("close", "退出程序（同时移除任务栏图标）", "退出"),
 ]
 TOOLBAR_ACTION_KEYS = [k for k, _, _ in TOOLBAR_ACTIONS]
 TOOLBAR_ACTION_NAMES = {k: n for k, n, _ in TOOLBAR_ACTIONS}
 DEFAULT_ACTIONS = ["prev", "pause", "next", "topmost", "hide"]
 
-# ---- 自定义快捷键：每个动作可任选一个按键（只在点击过悬浮窗、画窗有焦点时生效）
+
+def normalize_toolbar_order(raw):
+    """规整悬停快捷按钮的显示顺序：只保留已知按钮并补齐未列出的按钮。"""
+    out = []
+    seen = set()
+    if isinstance(raw, list):
+        for k in raw:
+            if k in TOOLBAR_ACTION_NAMES and k not in seen:
+                out.append(k)
+                seen.add(k)
+    for k in TOOLBAR_ACTION_KEYS:
+        if k not in seen:
+            out.append(k)
+    return out
+
+# ---- 自定义快捷键：每个动作可任选单键或 Ctrl / Alt / Shift 组合键（在设置里点「设置」后直接按键录入）
 SHORTCUT_ACTIONS = [
     ("prev", "上一张"),
     ("next", "下一张"),
@@ -488,6 +515,7 @@ SHORTCUT_ACTIONS = [
     ("pin", "定格 / 恢复轮播"),
     ("wallpaper", "设为壁纸"),
     ("lock", "固定 / 取消固定位置"),
+    ("toggle_window", "显示 / 隐藏悬浮窗"),
     ("hide", "关闭到任务栏"),
     ("settings", "打开设置"),
     ("text", "悬停文字 开 / 关"),
@@ -507,6 +535,141 @@ DEFAULT_SHORTCUTS = {
     "settings": "O",
     "text": "T",
 }
+SHORTCUT_MOD_ORDER = ("Ctrl", "Alt", "Shift")
+# Windows 虚拟键码 ↔ 显示名（用于实时按键录入与隐藏后的全局监听）
+SHORTCUT_VK_TO_LABEL = {}
+SHORTCUT_LABEL_TO_VK = {}
+def _sc_reg(vk, label):
+    SHORTCUT_VK_TO_LABEL[int(vk)] = str(label)
+    SHORTCUT_LABEL_TO_VK.setdefault(str(label), int(vk))
+for _ch in range(65, 91):
+    _sc_reg(_ch, chr(_ch))
+for _dg in range(48, 58):
+    _sc_reg(_dg, chr(_dg))
+for _fi in range(1, 25):
+    _sc_reg(0x6F + _fi, "F%d" % _fi)
+for _vk, _lb in (
+    (0x20, "Space"), (0x25, "Left"), (0x26, "Up"), (0x27, "Right"), (0x28, "Down"),
+    (0x24, "Home"), (0x23, "End"), (0x21, "PageUp"), (0x22, "PageDown"),
+    (0x2D, "Insert"), (0x2E, "Delete"), (0x08, "Backspace"), (0x09, "Tab"), (0x0D, "Enter"),
+    (0xBA, ";"), (0xBB, "="), (0xBC, ","), (0xBD, "-"), (0xBE, "."), (0xBF, "/"),
+    (0xC0, "`"), (0xDB, "["), (0xDC, "\\"), (0xDD, "]"), (0xDE, "'"),
+    (0x60, "Num0"), (0x61, "Num1"), (0x62, "Num2"), (0x63, "Num3"), (0x64, "Num4"),
+    (0x65, "Num5"), (0x66, "Num6"), (0x67, "Num7"), (0x68, "Num8"), (0x69, "Num9"),
+    (0x6A, "Num*"), (0x6B, "Num+"), (0x6D, "Num-"), (0x6E, "Num."), (0x6F, "Num/"),
+):
+    _sc_reg(_vk, _lb)
+SHORTCUT_KEY_ALIASES = {
+    "space": "Space", "spacebar": "Space", "left": "Left", "right": "Right", "up": "Up", "down": "Down",
+    "home": "Home", "end": "End", "pageup": "PageUp", "prior": "PageUp", "pgup": "PageUp",
+    "pagedown": "PageDown", "next": "PageDown", "pgdn": "PageDown",
+    "insert": "Insert", "ins": "Insert", "delete": "Delete", "del": "Delete",
+    "backspace": "Backspace", "tab": "Tab", "return": "Enter", "enter": "Enter", "kp_enter": "Enter",
+    "minus": "-", "equal": "=", "comma": ",", "period": ".", "slash": "/",
+    "bracketleft": "[", "bracketright": "]", "backslash": "\\", "semicolon": ";",
+    "apostrophe": "'", "grave": "`", "quoteleft": "`",
+}
+# Tk 的特殊键名（keycode 不可用时的兜底）
+SHORTCUT_KEYSYM_IGNORE = {
+    "control_l", "control_r", "shift_l", "shift_r", "alt_l", "alt_r", "meta_l", "meta_r",
+    "win_l", "win_r", "super_l", "super_r", "caps_lock", "num_lock", "scroll_lock",
+}
+def _shortcut_canon_key_token(tok):
+    t = str(tok or "").strip()
+    if not t:
+        return None
+    tl = t.lower()
+    if tl in SHORTCUT_KEY_ALIASES:
+        return SHORTCUT_KEY_ALIASES[tl]
+    if t in SHORTCUT_LABEL_TO_VK:
+        return t
+    if len(t) == 1:
+        if t.isalpha():
+            c = t.upper()
+            return c if c in SHORTCUT_LABEL_TO_VK else None
+        if t.isdigit() or t in "`-=[]\\;',./":
+            return t if t in SHORTCUT_LABEL_TO_VK else None
+    m = re.match(r"^f([1-9]|1\d|2[0-4])$", tl)
+    if m:
+        lab = "F" + m.group(1)
+        return lab if lab in SHORTCUT_LABEL_TO_VK else None
+    return None
+def shortcut_format(mods, key):
+    ms = set(mods or ())
+    order = [m for m in SHORTCUT_MOD_ORDER if m in ms]
+    return "+".join(order + [str(key)])
+def shortcut_parse(value):
+    """把配置里的快捷键字符串解析为 (mods set, key label)；空 / 不设置返回 None。"""
+    s = str(value or "").strip()
+    if not s or s == SHORTCUT_KEY_NONE:
+        return None
+    mods = set()
+    parts = [p.strip() for p in s.replace(" ", "").split("+") if p.strip()]
+    key = None
+    for p in parts:
+        low = p.lower()
+        if low in ("ctrl", "control"):
+            mods.add("Ctrl")
+        elif low in ("alt", "option"):
+            mods.add("Alt")
+        elif low in ("shift",):
+            mods.add("Shift")
+        else:
+            k = _shortcut_canon_key_token(p)
+            if not k:
+                return None
+            key = k
+    if not key:
+        return None
+    return mods, key
+def shortcut_canonical(value):
+    p = shortcut_parse(value)
+    if not p:
+        return ""
+    mods, key = p
+    return shortcut_format(mods, key)
+def shortcut_event_key(e):
+    """从 Tk 键盘事件得到规范主键名；只按了修饰键或无法识别时返回空串。"""
+    try:
+        ks = str(getattr(e, "keysym", "") or "")
+        kc = int(getattr(e, "keycode", 0) or 0)
+        if ks.lower() in SHORTCUT_KEYSYM_IGNORE:
+            return ""
+        if kc in (0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5):
+            return ""
+        if ks == "Escape":
+            return "Escape"
+        lab = SHORTCUT_VK_TO_LABEL.get(kc)
+        if lab:
+            return lab
+        k = _shortcut_canon_key_token(ks)
+        return k or ""
+    except Exception:
+        return ""
+def shortcut_event_mods(e):
+    """读取按键事件当下的修饰键：Ctrl / Alt / Shift（同时看系统按键状态与 Tk state 兜底）。"""
+    mods = set()
+    try:
+        st = int(getattr(e, "state", 0) or 0)
+        if st & 0x0004:
+            mods.add("Ctrl")
+        if st & 0x0001:
+            mods.add("Shift")
+        if (st & 0x0008) or (st & 0x00020000):
+            mods.add("Alt")
+    except Exception:
+        pass
+    try:
+        u = ctypes.windll.user32
+        if int(u.GetAsyncKeyState(0x11)) & 0x8000:
+            mods.add("Ctrl")
+        if int(u.GetAsyncKeyState(0x12)) & 0x8000:
+            mods.add("Alt")
+        if int(u.GetAsyncKeyState(0x10)) & 0x8000:
+            mods.add("Shift")
+    except Exception:
+        pass
+    return mods
 
 BUNDLED_GUANYU_DIR_NAME = "霸气关公那10张"
 
@@ -669,25 +832,52 @@ def guanyu_style_for(item=None, slot=None, path="", name="", title=""):
     return "classic"
 
 
+CUSTOM_SLOT_COUNT = 20
+CUSTOM_SLOT_DEFAULT_SHOW = 5
+
+
+def _guanyu_slot_preset(i):
+    """第 i 个（0 起）自定义槽位的默认关公图路径与名称：1–10 号依次对应 10 张霸气关公图。"""
+    if 0 <= i < min(10, len(GUANYU_SHOWS)):
+        fn = str(GUANYU_SHOWS[i].get("image") or "").strip()
+        if fn:
+            return str(bundled_guanyu_dir() / fn), Path(fn).stem
+    return "", ""
+
+
 def default_custom_slots():
-    """右键菜单里的 1–5 自定义图片：默认第 1 张命名为「关公」并填入候选图（若存在）。"""
+    """右键菜单里的 1–20 自定义图片：1–10 号依次默认填入 10 张关公图片，前 5 张勾选「右键显示」，
+    11–20 号留空给用户自行添加。"""
     slots = []
-    for i in range(5):
-        slots.append({"name": ("关公" if i == 0 else ""), "path": (_default_guan_path() if i == 0 else ""),
-                      "sfx": True})
+    for i in range(CUSTOM_SLOT_COUNT):
+        p, n = _guanyu_slot_preset(i)
+        slots.append({"name": n, "path": p, "sfx": True, "show": i < CUSTOM_SLOT_DEFAULT_SHOW})
     return slots
 
 
-def normalize_custom_slots(raw):
-    """把 custom_slots 规整成固定 5 项：[{name, path, sfx}]。"""
+def normalize_custom_slots(raw, canonicalize_guanyu=False):
+    """把 custom_slots 规整成固定 20 项：[{name, path, sfx, show}]。
+    canonicalize_guanyu=True 用于旧配置迁移：1–10 号若为空或原本就是内置关公图，则按顺序对齐到
+    10 张关公图；用户自己选的其他图片保持不变。"""
     out = default_custom_slots()
+    guanyu_names = {str(m.get("image") or "") for m in GUANYU_SHOWS}
     if isinstance(raw, list):
-        for i in range(5):
+        for i in range(CUSTOM_SLOT_COUNT):
             if i < len(raw) and isinstance(raw[i], dict):
                 it = raw[i]
-                out[i]["name"] = str(it.get("name") or "").strip()[:24]
-                out[i]["path"] = str(it.get("path") or "").strip()
-                out[i]["sfx"] = bool(it.get("sfx", True))
+                rn = str(it.get("name") or "").strip()[:24]
+                rp = str(it.get("path") or "").strip()
+                sfx = bool(it.get("sfx", True))
+                show = bool(it.get("show", i < CUSTOM_SLOT_DEFAULT_SHOW))
+                if canonicalize_guanyu:
+                    preset_path, preset_name = _guanyu_slot_preset(i)
+                    if preset_path:
+                        bn = os.path.basename(rp) if rp else ""
+                        if (not rp) or (bn in guanyu_names):
+                            if (not rn) or (bn and rn == Path(bn).stem):
+                                rn = preset_name
+                            rp = preset_path
+                out[i] = {"name": rn, "path": rp, "sfx": sfx, "show": show}
     # 旧版「霸气关公_候选」文件夹已整理成「霸气关公」：旧路径自动改到新位置
     for s in out:
         p = s.get("path") or ""
@@ -709,10 +899,20 @@ def normalize_custom_slots(raw):
 MIN_WIN_W, MIN_WIN_H = 120, 90   # 允许手动缩到很小；许愿符等挂件会跟着等比缩小
 
 DEFAULT_CONFIG = {
-    "cfg_version": 15,
+    "cfg_version": 21,
     "update_repo": UPDATE_REPO,     # GitHub 更新仓库（默认已填 Fiy414/xuanzhu，可改成自己的仓库）
     "skin": "auto",                 # 设置界面皮肤：auto 跟随系统 / day 白天版 / night 黑夜版
     "charm_enabled": True,          # 左侧「许愿符」好运挂件（可在设置或右键关闭隐藏）
+    "lot_enabled": True,            # 左侧「抽签」挂件（点击摇签抽今日灵签，可在设置或右键单独关闭）
+    "lot_style": "three",           # 抽签形式：three 三签择一 / tube 摇签筒 / draw 签筒直抽 / shengjiao 掷筊问签
+    "lot_decks": ["daomen"],        # 启用的签谱（可多选，抽签时从启用的签谱里随机出签）
+    "lot_daily_limit": 3,           # 每日抽签次数上限（1–10）
+    "lot_daily_date": "",           # 计数所属日期 YYYY-MM-DD
+    "lot_daily_count": 0,           # 当日已抽次数
+    "lot_today_records": [],        # 当日抽签记录（用于「今日事」）
+    "charm_daily_limit": 3,         # 每日许愿次数上限（1–10，默认 3 次；每选一张符计 1 次）
+    "charm_daily_date": "",         # 许愿计数所属日期 YYYY-MM-DD
+    "charm_wish_records": [],       # 当日许愿记录 [{"date","time","text","nth","ts"}]
     "charm_attached_show": True,    # 已贴到画框下方的 3 张符是否持续显示（关掉＝隐藏已贴上的符）
     "charm_fade_start_h": 4.0,      # 贴上的符贴满多少小时后开始慢慢变透明（小时）
     "charm_fade_total_h": 12.0,     # 贴满多少小时后完全透明消失（小时）
@@ -732,17 +932,23 @@ DEFAULT_CONFIG = {
     "theme_fx": True,
     "frame_fixed": 0,  # 0=边框厚度随窗口比例自动；>0=固定像素厚度（手动拖拽缩放后锁定为开始时的宽度）
     "click_to_wallpaper": False,
+    "taskbar_click_popup": True,    # 点击任务栏/托盘图标时弹出悬浮窗（重新显示并置于前台）
     "show_label": False,
     "hover_show_label": False,
     "hover_toolbar": True,
     "auto_ratio": True,
     "locked": False,
     "toolbar_actions": list(DEFAULT_ACTIONS),
+    "toolbar_order": list(TOOLBAR_ACTION_KEYS),
     # 右键 1–5 自定义图片 + 换图全屏特效开关
     "custom_slots": default_custom_slots(),
     "slot_fx": True,
     "slot_fx_opacity": 0.92,
-    "incense_type": "hongjin",      # 三击上香仪式的香型（见 INCENSE_STYLES）
+    "incense_type": "hongjin",      # 双击上香仪式的香型（见 INCENSE_STYLES）
+    "incense_scale": 1.0,           # 上香仪式整体大小（0.60–1.60 倍）
+    "incense_offset_pct": 0.0,      # 上香仪式垂直位置（相对窗口高度百分比，正数向上、负数向下）
+    "border_smoke_enabled": True,   # 边框底部与左右两侧的淡烟雾特效（持续缓慢上浮）
+    "border_smoke_density": 0.75,   # 边框烟雾浓淡（0.0–2.0，默认 0.75 表示 75%）
     "shortcuts": dict(DEFAULT_SHORTCUTS),
     "active_source": "all",
     "topmost": False,
@@ -975,10 +1181,10 @@ def normalize_shortcuts(d):
         for k, _ in SHORTCUT_ACTIONS:
             if k in d:
                 v = str(d[k] or "").strip()
-                if v in ("", SHORTCUT_KEY_NONE) or v not in SHORTCUT_KEYS:
+                if v in ("", SHORTCUT_KEY_NONE):
                     res[k] = ""
                 else:
-                    res[k] = v
+                    res[k] = shortcut_canonical(v)
     # 同一个按键只留给排在前面的动作，避免一个键触发两个动作
     used = set()
     for k, _ in SHORTCUT_ACTIONS:
@@ -1017,9 +1223,12 @@ def load_config() -> dict:
                 except Exception:
                     raw_version = 1
                 for k in ("cfg_version", "interval", "width", "height", "opacity", "fit", "frame", "frame_glow",
-                          "frame_fixed", "theme_fx", "click_to_wallpaper", "show_label", "hover_show_label", "hover_toolbar",
-                          "auto_ratio", "locked", "toolbar_actions", "custom_slots", "slot_fx", "slot_fx_opacity", "incense_type", "shortcuts", "active_source",
-                          "skin", "charm_enabled", "charm_attached_show", "charm_fade_start_h", "charm_fade_total_h", "charm_attached",
+                          "frame_fixed", "theme_fx", "click_to_wallpaper", "taskbar_click_popup", "show_label", "hover_show_label", "hover_toolbar",
+                          "auto_ratio", "locked", "toolbar_actions", "toolbar_order", "custom_slots", "slot_fx", "slot_fx_opacity", "incense_type",
+                          "incense_scale", "incense_offset_pct", "border_smoke_enabled", "border_smoke_density", "shortcuts", "active_source",
+                          "skin", "charm_enabled", "lot_enabled", "lot_style", "lot_decks", "lot_daily_limit", "lot_daily_date", "lot_daily_count", "lot_today_records",
+                          "charm_daily_limit", "charm_daily_date", "charm_wish_records",
+                          "charm_attached_show", "charm_fade_start_h", "charm_fade_total_h", "charm_attached",
                           "charm_base_w", "charm_base_h", "paused", "manual_current", "update_repo",
                           "topmost", "autostart", "geometry", "folder_sources", "custom_sources"):
                     if k in raw:
@@ -1134,6 +1343,59 @@ def load_config() -> dict:
             cfg["incense_type"] = "hongjin"
         cfg["cfg_version"] = 15
         _CONFIG_NEEDS_SAVE = True
+    # v16 迁移（V1.1 抽签挂件）：左侧新增「抽签」选项，默认显示，可在设置或右键单独关闭
+    if raw_version < 16:
+        if "lot_enabled" not in cfg:
+            cfg["lot_enabled"] = True
+        cfg["cfg_version"] = 16
+        _CONFIG_NEEDS_SAVE = True
+    # v17 迁移（V1.2 抽签形式）：新增四种抽签形式，旧配置默认沿用「三签择一」
+    if raw_version < 17:
+        if "lot_style" not in cfg:
+            cfg["lot_style"] = "three"
+        cfg["cfg_version"] = 17
+        _CONFIG_NEEDS_SAVE = True
+    # v18 迁移（V2.0 多签谱 + 每日次数 + 今日记录）：老配置继续启用道门灵签，每日默认 3 次
+    if raw_version < 18:
+        if not isinstance(cfg.get("lot_decks"), list) or not cfg.get("lot_decks"):
+            cfg["lot_decks"] = ["daomen"]
+        if "lot_daily_limit" not in cfg:
+            cfg["lot_daily_limit"] = 3
+        if "lot_daily_date" not in cfg:
+            cfg["lot_daily_date"] = ""
+        if "lot_daily_count" not in cfg:
+            cfg["lot_daily_count"] = 0
+        if not isinstance(cfg.get("lot_today_records"), list):
+            cfg["lot_today_records"] = []
+        cfg["cfg_version"] = 18
+        _CONFIG_NEEDS_SAVE = True
+    # v19 迁移（V2.3 每日许愿次数与今日愿望记录 + 上香尺寸/位置）：老配置每日默认 3 次许愿、香仪原大小居中
+    if raw_version < 19:
+        if "charm_daily_limit" not in cfg:
+            cfg["charm_daily_limit"] = 3
+        if "charm_daily_date" not in cfg:
+            cfg["charm_daily_date"] = ""
+        if not isinstance(cfg.get("charm_wish_records"), list):
+            cfg["charm_wish_records"] = []
+        if "incense_scale" not in cfg:
+            cfg["incense_scale"] = 1.0
+        if "incense_offset_pct" not in cfg:
+            cfg["incense_offset_pct"] = 0.0
+        cfg["cfg_version"] = 19
+        _CONFIG_NEEDS_SAVE = True
+    # v20 迁移（V2.4 任务栏图标弹出悬浮窗）：默认开启，点任务栏/托盘图标时把画窗重新显示并带到前台
+    if raw_version < 20:
+        if "taskbar_click_popup" not in cfg:
+            cfg["taskbar_click_popup"] = True
+        cfg["cfg_version"] = 20
+        _CONFIG_NEEDS_SAVE = True
+    # v21 迁移（V2.9 自定义图片 1–10 默认关公图 + 悬停快捷按钮可排序）：
+    # 旧配置的 1–10 号若为空或本来就是内置关公图，则按顺序对齐到 10 张关公图；其他自定义图保持不变。
+    if raw_version < 21:
+        cfg["custom_slots"] = normalize_custom_slots(cfg.get("custom_slots"), canonicalize_guanyu=True)
+        cfg["toolbar_order"] = normalize_toolbar_order(cfg.get("toolbar_order"))
+        cfg["cfg_version"] = 21
+        _CONFIG_NEEDS_SAVE = True
     # sanitize
     try:
         cfg["interval"] = max(3, min(3600, int(cfg["interval"])))
@@ -1153,6 +1415,7 @@ def load_config() -> dict:
     if cfg.get("frame") not in FRAME_NAMES:
         cfg["frame"] = "painting"
     cfg["click_to_wallpaper"] = bool(cfg.get("click_to_wallpaper", False))
+    cfg["taskbar_click_popup"] = bool(cfg.get("taskbar_click_popup", True))
     cfg["show_label"] = bool(cfg.get("show_label", False))
     cfg["hover_show_label"] = bool(cfg.get("hover_show_label", False))
     cfg["hover_toolbar"] = bool(cfg.get("hover_toolbar", True))
@@ -1168,6 +1431,7 @@ def load_config() -> dict:
                 acts.append(k)
                 seen.add(k)
         cfg["toolbar_actions"] = acts
+    cfg["toolbar_order"] = normalize_toolbar_order(cfg.get("toolbar_order"))
     if not isinstance(cfg.get("folder_sources"), list):
         cfg["folder_sources"] = []
     cfg["folder_sources"] = normalize_folder_sources(cfg.get("folder_sources"))
@@ -1177,9 +1441,53 @@ def load_config() -> dict:
     cfg["theme_fx"] = bool(cfg.get("theme_fx", True))
     cfg["slot_fx"] = bool(cfg.get("slot_fx", True))
     cfg["incense_type"] = normalize_incense_type(cfg.get("incense_type", "hongjin"))
+    try:
+        cfg["incense_scale"] = round(max(0.60, min(1.60, float(cfg.get("incense_scale", 1.0)))), 2)
+    except Exception:
+        cfg["incense_scale"] = 1.0
+    try:
+        cfg["incense_offset_pct"] = round(max(-30.0, min(30.0, float(cfg.get("incense_offset_pct", 0.0)))), 1)
+    except Exception:
+        cfg["incense_offset_pct"] = 0.0
+    cfg["border_smoke_enabled"] = bool(cfg.get("border_smoke_enabled", True))
+    try:
+        cfg["border_smoke_density"] = round(max(0.0, min(2.0, float(cfg.get("border_smoke_density", 0.75)))), 2)
+    except Exception:
+        cfg["border_smoke_density"] = 0.75
     if cfg.get("skin") not in ("auto", "day", "night"):
         cfg["skin"] = "auto"
     cfg["charm_enabled"] = bool(cfg.get("charm_enabled", True))
+    cfg["lot_enabled"] = bool(cfg.get("lot_enabled", True))
+    cfg["lot_style"] = normalize_lot_style(cfg.get("lot_style"))
+    cfg["lot_decks"] = normalize_lot_decks(cfg.get("lot_decks"))
+    try:
+        cfg["lot_daily_limit"] = max(1, min(10, int(cfg.get("lot_daily_limit", 3))))
+    except Exception:
+        cfg["lot_daily_limit"] = 3
+    cfg["lot_daily_date"] = str(cfg.get("lot_daily_date") or "")
+    try:
+        cfg["lot_daily_count"] = max(0, int(cfg.get("lot_daily_count", 0)))
+    except Exception:
+        cfg["lot_daily_count"] = 0
+    if not isinstance(cfg.get("lot_today_records"), list):
+        cfg["lot_today_records"] = []
+    try:
+        cfg["charm_daily_limit"] = max(1, min(10, int(cfg.get("charm_daily_limit", 3) or 3)))
+    except Exception:
+        cfg["charm_daily_limit"] = 3
+    cfg["charm_daily_date"] = str(cfg.get("charm_daily_date") or "")
+    clean_wishes = []
+    if isinstance(cfg.get("charm_wish_records"), list):
+        for it in cfg["charm_wish_records"]:
+            if isinstance(it, dict) and it.get("text"):
+                clean_wishes.append({
+                    "date": str(it.get("date") or cfg["charm_daily_date"] or "")[:10],
+                    "time": str(it.get("time") or "")[:5],
+                    "text": str(it.get("text") or "")[:8],
+                    "nth": max(1, int(it.get("nth") or (len(clean_wishes) + 1))),
+                    "ts": float(it.get("ts") or 0.0),
+                })
+    cfg["charm_wish_records"] = clean_wishes[-10:]
     cfg["charm_attached_show"] = bool(cfg.get("charm_attached_show", True))
     cfg["paused"] = bool(cfg.get("paused", False))
     cfg["update_repo"] = normalize_update_repo(cfg.get("update_repo", "")) or UPDATE_REPO
@@ -3376,6 +3684,22 @@ class FlatButton(tk.Label):
         return "break"
 
 
+def make_chevron_icon(direction, color):
+    """画一个上一张 / 下一张的小箭头图标（16×16 RGBA），替代占宽的文字按钮。"""
+    s = 4
+    size = 16 * s
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    def P(*xy):
+        return tuple(int(v * s) for v in xy)
+    if direction == "left":
+        pts = [P(10.8, 3.0), P(5.2, 8.0), P(10.8, 13.0)]
+    else:
+        pts = [P(5.2, 3.0), P(10.8, 8.0), P(5.2, 13.0)]
+    d.line(pts, fill=color, width=int(2.3 * s), joint="curve")
+    return im.resize((16, 16), Image.LANCZOS)
+
+
 def make_pin_icon(color):
     """画一个小图钉（置顶开关）图标，18×18 RGBA。"""
     s = 4
@@ -3551,6 +3875,8 @@ class SettingsDialog(tk.Toplevel):
             self.bind("<Map>", self._on_dlg_map)
             self.after(90, lambda: apply_round_window(self, 14))
             self.after(260, lambda: apply_round_window(self, 14))
+            # 窗口先立即显示；其余设置页在空闲时分批构建，切页时几乎不用再等
+            self.after(450, self._prebuild_pages_bg)
         except Exception:
             pass
 
@@ -3777,18 +4103,40 @@ class SettingsDialog(tk.Toplevel):
     def _on_wheel(self, e):
         try:
             delta = int(getattr(e, "delta", 0) or 0)
-            if delta:
-                self.canvas.yview_scroll(int(-delta / 120), "units")
+            if not delta:
+                return "break"
+            cv = self.canvas
+            # 内容高度不超过窗口时整页固定，滚轮不再把内容滚出视野
+            try:
+                bb = cv.bbox("all")
+                ch = (int(bb[3]) - int(bb[1])) if bb else 0
+                vh = int(cv.winfo_height())
+                if ch <= vh + 1:
+                    cv.yview_moveto(0.0)
+                    return "break"
+            except Exception:
+                pass
+            step = int(-delta / 120)
+            if step == 0:
+                step = -1 if delta > 0 else 1
+            cv.yview_scroll(step, "units")
+            try:
+                first, last = cv.yview()
+                if step > 0 and first <= 0.0:
+                    cv.yview_moveto(0.0)
+                elif step < 0 and last >= 1.0:
+                    cv.yview_moveto(1.0)
+            except Exception:
+                pass
             return "break"
         except Exception:
             return None
 
     NAV_ITEMS = [
-        ("general", "常规", "轮播、边框与窗口"),
+        ("appearance", "外观与交互", "轮播、边框窗口、皮肤与文字交互"),
         ("sources", "图源", "在线图源与本地文件夹"),
-        ("appearance", "外观与交互", "皮肤、文字与悬停按钮"),
-        ("effects", "特效与挂件", "大屏特效、关公与许愿符"),
-        ("custom", "自定义图片", "1–5 号自定义图片"),
+        ("effects", "特效与挂件", "大屏特效、关公、双击上香与许愿符 / 抽签"),
+        ("custom", "自定义图片", "1–20 号自定义图片（右键仅显示已勾选的项）"),
         ("shortcuts", "快捷键", "键盘操作"),
         ("about", "关于", "版本、数据与重置"),
     ]
@@ -3837,12 +4185,67 @@ class SettingsDialog(tk.Toplevel):
 
     def _make_hint(self, parent, text, padx=2, pady=(4, 0)):
         h = tk.Label(parent, text=text, bg="#f2f2f2", fg="#777777", font=("Microsoft YaHei UI", 8),
-                     justify="left", anchor="w")
+                     justify="left", anchor="w", wraplength=730)
         h._af_bg_role = "panel"; h._af_fg_role = "subtext"
         h.pack(anchor="w", padx=padx, pady=pady)
         return h
 
+    def _prebuild_pages_bg(self, order=None):
+        try:
+            if getattr(self, "_closing", False) or not self.winfo_exists():
+                return
+        except Exception:
+            return
+        todo = list(order or ("sources", "shortcuts", "about", "appearance", "custom", "effects"))
+        for idx, key in enumerate(todo):
+            if key not in self._pages:
+                try:
+                    self._ensure_page_built(key)
+                except Exception:
+                    pass
+                rest = todo[idx + 1:]
+                if rest:
+                    try:
+                        self.after(40, lambda r=rest: self._prebuild_pages_bg(r))
+                    except Exception:
+                        pass
+                return
+
+    def _ensure_page_built(self, key):
+        if key in self._pages:
+            return True
+        fn = getattr(self, "_page_builders", {}).get(key)
+        if fn is None:
+            return False
+        try:
+            fn()
+        except Exception:
+            try:
+                if key in self._pages:
+                    self._pages[key]["frame"].destroy()
+                self._pages.pop(key, None)
+            except Exception:
+                pass
+            return False
+        # 黑夜/跟随系统皮肤下，新构建的页也要立即套用同一套配色
+        try:
+            if self.skin_var.get() != "day":
+                self._apply_skin_theme()
+        except Exception:
+            pass
+        return key in self._pages
+
     def _show_page(self, key):
+        try:
+            self._slot_tip_hide()
+        except Exception:
+            pass
+        try:
+            self._shortcut_cancel_capture()
+        except Exception:
+            pass
+        if key not in self._pages and not self._ensure_page_built(key):
+            return
         if key not in self._pages:
             return
         self._active_page = key
@@ -3877,7 +4280,7 @@ class SettingsDialog(tk.Toplevel):
             self._nav_sep.configure(bg=pal["border"])
         except Exception:
             pass
-        active = getattr(self, "_active_page", "general")
+        active = getattr(self, "_active_page", "appearance")
         for k, it in getattr(self, "_nav_items", {}).items():
             sel = (k == active)
             bg = pal["selected_bg"] if sel else pal["bg"]
@@ -3891,7 +4294,7 @@ class SettingsDialog(tk.Toplevel):
                 pass
 
     def _nav_hover(self, key, on):
-        if key == getattr(self, "_active_page", "general"):
+        if key == getattr(self, "_active_page", "appearance"):
             return
         pal = skin_palette(self.skin_var.get())
         it = getattr(self, "_nav_items", {}).get(key)
@@ -3910,9 +4313,10 @@ class SettingsDialog(tk.Toplevel):
         bottom = tk.Frame(self, bg="#f2f2f2")
         self.bottom = bottom
         bottom.pack(side="bottom", fill="x", padx=18, pady=(8, 10))
-        hint = tk.Label(bottom, text="改动实时预览 · 点「保存并应用」生效，「取消」还原",
+        hint = tk.Label(bottom, text="改动实时预览 · 点「保存」留在本页，点「应用」保存并关闭，「取消」还原",
                         bg="#f2f2f2", fg="#8a6d3b", font=("Microsoft YaHei UI", 8))
         hint.pack(side="left")
+        self._bottom_hint = hint
         tk.Label(bottom, text="   " + CREDIT_LINE, bg="#f2f2f2", fg="#9a9a9a",
                  font=("Microsoft YaHei UI", 8)).pack(side="left")
         # 右下角缩放抓手（自绘标题栏没有系统边框，这里拖动即可改窗口大小）
@@ -3924,7 +4328,8 @@ class SettingsDialog(tk.Toplevel):
         self._grip.bind("<Button-1>", self._grip_press)
         self._grip.bind("<B1-Motion>", self._grip_motion)
         self._grip.bind("<ButtonRelease-1>", self._grip_release)
-        ttk.Button(bottom, text="保存并应用", style="Accent.TButton", command=self._save).pack(side="right", padx=(0, 8))
+        ttk.Button(bottom, text="应用", style="Accent.TButton", command=self._apply).pack(side="right", padx=(0, 8))
+        ttk.Button(bottom, text="保存", command=self._save_keep_open).pack(side="right", padx=(0, 8))
         ttk.Button(bottom, text="取消", command=self._cancel).pack(side="right")
 
         # 顶部标题区（通透渐变 + 细竖条 + 胶囊标签，随皮肤重绘）
@@ -3974,9 +4379,30 @@ class SettingsDialog(tk.Toplevel):
         self._pages = {}
         self._legacy_outer = [self, bottom, body, self._sidebar, self._pages_host]
 
-        # ============================================================ 常规
-        inner = self._make_page("general", "常规", "轮播节奏、画框外观与窗口行为，最常用的设置都在这里")
+        self._page_builders = {
+            "sources": self._page_sources,
+            "appearance": self._page_appearance,
+            "effects": self._page_effects,
+            "custom": self._page_custom,
+            "shortcuts": self._page_shortcuts,
+            "about": self._page_about,
+        }
+        self._page_appearance()
 
+        # 变量变化时实时预览（输入框 / 下拉框）
+        for v in (self.interval_var, self.width_var, self.height_var,
+                  self.fit_label_var, self.frame_label_var):
+            try:
+                v.trace_add("write", lambda *_a: self._schedule_preview())
+            except Exception:
+                pass
+
+        # 默认打开「外观与交互」页（原「常规」已并入这里）
+        self._active_page = "appearance"
+        self._show_page("appearance")
+
+    def _build_general_cards(self, inner):
+        # ============================================================ 原「常规」页内容，并入「外观与交互」
         lf = self._make_card(inner, "轮播与显示")
         g = tk.Frame(lf, bg="#f2f2f2")
         g.pack(fill="x", padx=6, pady=(2, 0))
@@ -4064,16 +4490,20 @@ class SettingsDialog(tk.Toplevel):
         self.click_var = tk.BooleanVar(value=bool(self.cfg.get("click_to_wallpaper", False)))
         self.topmost_var = tk.BooleanVar(value=bool(self.cfg.get("topmost", False)))
         self.autostart_var = tk.BooleanVar(value=bool(self.cfg.get("autostart", False)))
+        self.taskbar_click_var = tk.BooleanVar(value=bool(self.cfg.get("taskbar_click_popup", True)))
         AfCheck(chk, text="始终置顶于所有窗口之前", variable=self.topmost_var,
                         command=self._schedule_preview).grid(row=0, column=0, sticky="w", padx=(0, 28), pady=2)
         AfCheck(chk, text="固定窗口位置（锁定后拖动也不会动）", variable=self.locked_var,
                         command=self._schedule_preview).grid(row=0, column=1, sticky="w", pady=2)
-        AfCheck(chk, text="单击图片直接设为壁纸", variable=self.click_var,
-                        command=self._schedule_preview).grid(row=1, column=0, sticky="w", padx=(0, 28), pady=2)
         AfCheck(chk, text="开机自动启动", variable=self.autostart_var).grid(
             row=1, column=1, sticky="w", pady=2)
+        AfCheck(chk, text="点击任务栏图标时弹出悬浮窗（重新显示并带到前台）", variable=self.taskbar_click_var,
+                command=self._schedule_preview).grid(row=2, column=0, columnspan=2, sticky="w", pady=2)
+        self._make_hint(lf, "单击画框可隐藏/显示左侧的许愿符、抽签、今日事；双击画框触发上香。如需设为桌面壁纸，请用右键菜单。")
         self._make_hint(lf, "不勾选「始终置顶」时，画框只贴在桌面上，其他软件窗口可以正常遮住它。")
+        self._make_hint(lf, "勾选「点击任务栏图标时弹出悬浮窗」后，点任务栏或右下角托盘图标都会把悬浮窗重新显示并带到前台；取消勾选则不会自动弹出。")
 
+    def _page_sources(self):
         # ============================================================ 图源
         inner = self._make_page("sources", "图源", "管理在线图源、本地文件夹与自定义网址，并决定当前播放哪一个")
 
@@ -4097,11 +4527,11 @@ class SettingsDialog(tk.Toplevel):
             var = tk.BooleanVar(value=bool(self.cfg.get("preset_sources", {}).get(key, False)))
             self.preset_vars[key] = var
             cb = AfCheck(pgrid, text=name, variable=var, command=self._on_preset_toggle)
-            cb.grid(row=i // 2, column=(i % 2) * 2, sticky="w", padx=(0, 0), pady=3)
+            cb.grid(row=i, column=0, sticky="w", padx=(0, 0), pady=3)
             tip = tk.Label(pgrid, text=desc, bg="#f2f2f2", fg="#777777", font=("Microsoft YaHei UI", 8),
-                           wraplength=340, justify="left")
+                           wraplength=560, justify="left", anchor="w")
             tip._af_bg_role = "panel"; tip._af_fg_role = "subtext"
-            tip.grid(row=i // 2, column=(i % 2) * 2 + 1, sticky="w", padx=(8, 16), pady=3)
+            tip.grid(row=i, column=1, sticky="w", padx=(8, 4), pady=3)
 
         lf = self._make_card(inner, "本地图片文件夹",
                              "自动读取子文件夹里的 jpg / png / webp / bmp；单击列表可预览该文件夹里的图片，用下面按钮决定是否播放。")
@@ -4137,9 +4567,11 @@ class SettingsDialog(tk.Toplevel):
         ttk.Button(row2, text="移除选中", command=self._remove_custom).pack(side="left", padx=(8, 0))
         self._refresh_custom()
 
-        # ============================================================ 外观与交互
-        inner = self._make_page("appearance", "外观与交互", "界面皮肤、文字显示与鼠标悬停时的快捷按钮")
+    def _page_appearance(self):
+        # ============================================================ 外观与交互（已并入原「常规」）
+        inner = self._make_page("appearance", "外观与交互", "轮播显示、边框窗口、界面皮肤、文字与悬停按钮，常用外观设置都在这里")
         self.inner = inner
+        self._build_general_cards(inner)
         self._build_skin_bar()
 
         lf = self._make_card(inner, "文字显示", "默认关闭：悬浮窗只是一幅画，没有任何文字。")
@@ -4159,8 +4591,12 @@ class SettingsDialog(tk.Toplevel):
         hb.pack(fill="x", padx=6, pady=(0, 4))
         AfCheck(hb, text="显示快捷按钮栏", variable=self.hover_toolbar_var,
                         command=self._schedule_preview).pack(side="left")
-        arow = tk.Frame(lf, bg="#f2f2f2")
-        arow.pack(fill="x", padx=6, pady=(0, 2))
+        act_wrap = tk.Frame(lf, bg="#f2f2f2")
+        act_wrap.pack(fill="x", padx=6, pady=(0, 2))
+        left_act = tk.Frame(act_wrap, bg="#f2f2f2")
+        left_act.pack(side="left", anchor="n")
+        arow = tk.Frame(left_act, bg="#f2f2f2")
+        arow.pack(fill="x", pady=(0, 2))
         cur_actions = set(self.cfg.get("toolbar_actions", DEFAULT_ACTIONS))
         self.action_vars = {}
         for i, (key, display_name, short) in enumerate(TOOLBAR_ACTIONS):
@@ -4168,11 +4604,40 @@ class SettingsDialog(tk.Toplevel):
             self.action_vars[key] = var
             AfCheck(arow, text=short, variable=var,
                             command=self._schedule_preview).grid(
-                row=i // 3, column=i % 3, sticky="w", padx=(0, 34), pady=2)
-        self._make_hint(lf, "「关闭」按钮会把画框收进任务栏托盘图标，点小图标即可唤回（再次双击程序也可以）。")
+                row=i // 3, column=i % 3, sticky="w", padx=(0, 30), pady=2)
+        # 快捷按钮顺序自定义（V2.9）：放在右侧，与勾选项并排，打开页面就能直接看到
+        order_box = tk.Frame(act_wrap, bg="#f2f2f2")
+        order_box.pack(side="left", anchor="n", padx=(26, 0))
+        _ol = tk.Label(order_box, text="按钮顺序（从左到右）", bg="#f2f2f2",
+                       font=("Microsoft YaHei UI", 9, "bold"))
+        _ol._af_bg_role = "panel"; _ol._af_fg_role = "text"
+        _ol.pack(anchor="w", pady=(0, 2))
+        order_row = tk.Frame(order_box, bg="#f2f2f2")
+        order_row.pack(anchor="w")
+        self.toolbar_order = normalize_toolbar_order(self.cfg.get("toolbar_order"))
+        self.order_list = tk.Listbox(order_row, height=7, width=30, activestyle="none",
+                                     exportselection=False, font=("Microsoft YaHei UI", 9))
+        self.order_list.pack(side="left")
+        osb = ttk.Scrollbar(order_row, orient="vertical", command=self.order_list.yview)
+        osb.pack(side="left", fill="y")
+        self.order_list.configure(yscrollcommand=osb.set)
+        ob = tk.Frame(order_row, bg="#f2f2f2")
+        ob.pack(side="left", padx=(8, 0), anchor="n")
+        ttk.Button(ob, text="上移 ▲", width=9,
+                   command=lambda: self._move_toolbar_order(-1)).pack(pady=(0, 4))
+        ttk.Button(ob, text="下移 ▼", width=9,
+                   command=lambda: self._move_toolbar_order(1)).pack(pady=(0, 4))
+        ttk.Button(ob, text="置顶", width=9,
+                   command=lambda: self._move_toolbar_order(-999)).pack(pady=(0, 4))
+        ttk.Button(ob, text="置底", width=9,
+                   command=lambda: self._move_toolbar_order(999)).pack()
+        self._refresh_toolbar_order()
+        self._make_hint(lf, "可勾选 13 个快捷按钮；右侧列表选中一个按钮，用「上移 / 下移 / 置顶 / 置底」调整它在悬浮按钮栏里从左到右的顺序（仅对已勾选的按钮生效）。")
+        self._make_hint(lf, "「上一张 / 下一张」自动用箭头图标，不占文字宽度；「隐藏」把画框收进任务栏托盘图标（点小图标可唤回）；「退出」才真正关闭程序。")
 
+    def _page_effects(self):
         # ============================================================ 特效与挂件
-        inner = self._make_page("effects", "特效与挂件", "霸气关公专属边框、全屏大屏特效、三击上香香型与左侧「许愿符」挂件")
+        inner = self._make_page("effects", "特效与挂件", "霸气关公专属边框、全屏大屏特效、双击上香香型与左侧「许愿符 / 抽签」挂件")
 
         lf = self._make_card(inner, "图源专属特效", "播放「霸气关公」图源时，自动切换专属边框与悬浮火星流光。")
         self.theme_fx_var = tk.BooleanVar(value=bool(self.cfg.get("theme_fx", True)))
@@ -4213,15 +4678,15 @@ class SettingsDialog(tk.Toplevel):
             for g in chunk:
                 ttk.Button(gy_btn_row, text=f"{g['idx']}·{g['title']}", width=11,
                            command=lambda gi=g["idx"]: self._test_guanyu_fx(gi)).pack(side="left", padx=(0, 4))
-        self._make_hint(lf, "每款特效都用对应那张关公的完整抠像 + 专属连贯动作 / 刀光 / 配色 / 音效，约 2 秒完成并回落到原图姿势。")
+        self._make_hint(lf, "每款特效都用对应那张关公的完整抠像 + 专属连贯动作 / 刀光 / 配色 / 音效，多数约 2 秒完成并回落到原图姿势；01《金龙破云》为外扩补画后的完整 5 秒挥刀动画（约 6 秒完成）。")
 
-        lf = self._make_card(inner, "三击上香 · 香型选择",
+        lf = self._make_card(inner, "双击上香 · 香型选择",
                              "连续点画框 3 次触发的上香仪式：双手持香敬拜两次 → 插入香炉 → 香快速烧完 → 香炉慢慢消失。")
         cur_inc = normalize_incense_type(self.cfg.get("incense_type", "hongjin"))
         self.incense_type_var = tk.StringVar(value=cur_inc)
         inc_row0 = tk.Frame(lf, bg="#f2f2f2")
         inc_row0.pack(fill="x", padx=6, pady=(2, 0))
-        ttk.Label(inc_row0, text="选择香型（下一次三击上香生效）").pack(side="left")
+        ttk.Label(inc_row0, text="选择香型（下一次双击上香生效）").pack(side="left")
         self._incense_preview_lbl = tk.Label(
             inc_row0, text="", bg="#f2f2f2",
             font=("Microsoft YaHei UI", 9, "bold"))
@@ -4238,12 +4703,154 @@ class SettingsDialog(tk.Toplevel):
             rb.bind("<Enter>", lambda e, sid=st["id"], w=rb: self._show_incense_hover(sid, w))
             rb.bind("<Leave>", self._incense_hover_leave)
         self._on_incense_type_change(schedule=False)
-        self._make_hint(lf, "共 7 种香型，鼠标放到选项上会悬浮显示该香型的三支香预览图。素雅细香偏细朴素；红金线香为默认传统款；白檀细香清雅奶白；沉香木香品质感更强；紫檀贡香深紫描金；龙纹大香最粗最夸张；鎏金檀香最华丽。")
+        # 上香仪式大小 + 上下位置（V2.3 自定义）
+        try:
+            _isc0 = max(0.60, min(1.60, float(self.cfg.get("incense_scale", 1.0))))
+        except Exception:
+            _isc0 = 1.0
+        try:
+            _iof0 = max(-30.0, min(30.0, float(self.cfg.get("incense_offset_pct", 0.0))))
+        except Exception:
+            _iof0 = 0.0
+        inc_sz_row = tk.Frame(lf, bg="#f2f2f2")
+        inc_sz_row.pack(fill="x", padx=6, pady=(8, 2))
+        ttk.Label(inc_sz_row, text="上香仪式大小").pack(side="left")
+        self.incense_scale_var = tk.DoubleVar(value=_isc0)
+        self._incense_scale_lbl = tk.Label(inc_sz_row, text=f"{int(round(_isc0 * 100))}%", bg="#f2f2f2",
+                                           font=("Microsoft YaHei UI", 9, "bold"), width=6)
+        self._incense_scale_lbl._af_bg_role = "panel"; self._incense_scale_lbl._af_fg_role = "text"
+        self.incense_scale_slider = ttk.Scale(inc_sz_row, from_=0.60, to=1.60, variable=self.incense_scale_var,
+                                               length=260, command=self._on_incense_layout)
+        self.incense_scale_slider.pack(side="left", padx=(10, 4))
+        self._incense_scale_lbl.pack(side="left")
+        inc_pos_row = tk.Frame(lf, bg="#f2f2f2")
+        inc_pos_row.pack(fill="x", padx=6, pady=(4, 2))
+        ttk.Label(inc_pos_row, text="上香仪式位置").pack(side="left")
+        self.incense_offset_var = tk.DoubleVar(value=_iof0)
+        self._incense_offset_lbl = tk.Label(inc_pos_row, text=self._incense_offset_text(_iof0), bg="#f2f2f2",
+                                            font=("Microsoft YaHei UI", 9, "bold"), width=9)
+        self._incense_offset_lbl._af_bg_role = "panel"; self._incense_offset_lbl._af_fg_role = "text"
+        self.incense_offset_slider = ttk.Scale(inc_pos_row, from_=-30.0, to=30.0, variable=self.incense_offset_var,
+                                                length=260, command=self._on_incense_layout)
+        self.incense_offset_slider.pack(side="left", padx=(10, 4))
+        self._incense_offset_lbl.pack(side="left")
+        self._make_hint(lf, "香仪大小 60% ～ 160%（默认 100%）；位置往右拖＝向上移、往左拖＝向下移（0% 为居中，最多上下各 30% 画面高度）。调好后连续双击画框即可看到效果。")
+        self._make_hint(lf, "共 8 种香型（7 种线香 + 盘香），鼠标放到选项上会悬浮显示该香型的三支香预览图。线香都是一条连续下来的香身；「盘香」是另一种环绕型香，挂在香炉上方从外圈一路烧到内圈。")
 
-        lf = self._make_card(inner, "桌面挂件", "画框左侧挂着的小符挂件，点一下就能随机许 3 张好运符。")
+        lf = self._make_card(inner, "边框烟雾特效",
+                             "在现有边框上叠加一层淡淡的寺院香烟：主要从边框底部与底部向上的左右两侧缓慢飘散、上浮，中间只留很少的薄烟，持续不断。")
+        _bs_on0 = bool(self.cfg.get("border_smoke_enabled", True))
+        self.border_smoke_var = tk.BooleanVar(value=_bs_on0)
+        AfCheck(lf, text="显示边框烟雾（底部 + 左右两侧缓慢上浮，持续不中断）",
+                variable=self.border_smoke_var,
+                command=self._on_border_smoke_toggle).pack(anchor="w", padx=6, pady=2)
+        try:
+            _bsd0 = max(0.0, min(2.0, float(self.cfg.get("border_smoke_density", 0.75))))
+        except Exception:
+            _bsd0 = 0.75
+        bs_row = tk.Frame(lf, bg="#f2f2f2")
+        bs_row.pack(fill="x", padx=6, pady=(6, 2))
+        ttk.Label(bs_row, text="烟雾浓淡").pack(side="left")
+        self.border_smoke_density_var = tk.DoubleVar(value=_bsd0)
+        self._border_smoke_lbl = tk.Label(bs_row, text=f"{int(round(_bsd0 * 100))}%", bg="#f2f2f2",
+                                          font=("Microsoft YaHei UI", 9, "bold"), width=6)
+        self._border_smoke_lbl._af_bg_role = "panel"; self._border_smoke_lbl._af_fg_role = "text"
+        self.border_smoke_density_slider = ttk.Scale(
+            bs_row, from_=0.0, to=2.0, variable=self.border_smoke_density_var,
+            length=260, command=self._on_border_smoke_density)
+        self.border_smoke_density_slider.pack(side="left", padx=(10, 4))
+        self._border_smoke_lbl.pack(side="left")
+        self._make_hint(lf, "0% = 关闭淡烟（也可直接用上面的开关）；75% 为默认淡烟，100%～200% 逐级加浓。烟雾只沿底部和左右两侧向上飘，不会糊住中间主体。")
+
+        lf = self._make_card(inner, "桌面挂件", "画框左侧挂着的小符与抽签挂件：许愿符点一下随机许 3 张好运符，抽签点一下摇签抽今日灵签。")
         self.charm_var = tk.BooleanVar(value=bool(self.cfg.get("charm_enabled", True)))
         AfCheck(lf, text="鼠标移到悬浮窗上时，左侧显示「许愿符」好运挂件（点击许愿随机得 3 张符）",
                 variable=self.charm_var, command=self._preview_charm_toggle).pack(anchor="w", padx=6, pady=2)
+        self.lot_var = tk.BooleanVar(value=bool(self.cfg.get("lot_enabled", True)))
+        AfCheck(lf, text="鼠标移到悬浮窗上时，左侧显示「抽签」挂件（点击先选所问类型，再按设置里的签谱与方式开始）",
+                variable=self.lot_var, command=self._preview_charm_toggle).pack(anchor="w", padx=6, pady=2)
+        deck_hdr = tk.Label(lf, text="启用的签谱（可多选；每次抽签从已勾选的签谱里随机）：", bg="#f2f2f2",
+                            fg="#555555", font=("Microsoft YaHei UI", 9, "bold"), anchor="w")
+        deck_hdr._af_bg_role = "panel"; deck_hdr._af_fg_role = "subtext"
+        deck_hdr.pack(anchor="w", padx=8, pady=(8, 2))
+        self.lot_deck_vars = {}
+        _decks_on = set(normalize_lot_decks(self.cfg.get("lot_decks")))
+        deck_grid = tk.Frame(lf, bg="#f2f2f2")
+        deck_grid.pack(fill="x", padx=8, pady=(0, 4))
+        for _di, (_dkey, _dname, _dsub, _dseal) in enumerate(LOT_DECK_OPTIONS):
+            _dv = tk.BooleanVar(value=(_dkey in _decks_on))
+            self.lot_deck_vars[_dkey] = _dv
+            _dcb = AfCheck(deck_grid, text=f"{_dname}  ·  {_dsub}", variable=_dv,
+                           command=self._preview_lot_decks)
+            _dcb.grid(row=_di // 2, column=_di % 2, sticky="w", padx=(0, 18), pady=2)
+        deck_grid.columnconfigure(0, weight=1)
+        deck_grid.columnconfigure(1, weight=1)
+        daily_row = tk.Frame(lf, bg="#f2f2f2")
+        daily_row.pack(fill="x", padx=8, pady=(4, 2))
+        _dl_lbl = tk.Label(daily_row, text="每日最多抽签次数：", bg="#f2f2f2", fg="#555555",
+                           font=("Microsoft YaHei UI", 9, "bold"), anchor="w")
+        _dl_lbl._af_bg_role = "panel"; _dl_lbl._af_fg_role = "subtext"
+        _dl_lbl.pack(side="left")
+        try:
+            _dl0 = max(1, min(10, int(self.cfg.get("lot_daily_limit", 3) or 3)))
+        except Exception:
+            _dl0 = 3
+        self.lot_daily_limit_var = tk.StringVar(value=str(_dl0))
+        self.lot_daily_limit_cb = ttk.Combobox(daily_row, textvariable=self.lot_daily_limit_var,
+                                               values=tuple(str(i) for i in range(1, 11)), width=4, state="readonly")
+        self.lot_daily_limit_cb.pack(side="left", padx=(4, 4))
+        self.lot_daily_limit_cb.bind("<<ComboboxSelected>>", self._preview_lot_daily_limit)
+        _dl_hint = tk.Label(daily_row, text="次 / 天（到 0 点自动重置；抽签前只选所问类型，不再加额外设置）",
+                            bg="#f2f2f2", fg="#666666", font=("Microsoft YaHei UI", 9), anchor="w")
+        _dl_hint._af_bg_role = "panel"; _dl_hint._af_fg_role = "subtext"
+        _dl_hint.pack(side="left", padx=(4, 0))
+        # 每日许愿次数上限（默认 3 次；每选一张符计 1 次）
+        wish_row = tk.Frame(lf, bg="#f2f2f2")
+        wish_row.pack(fill="x", padx=8, pady=(4, 2))
+        _wl_lbl = tk.Label(wish_row, text="每日最多许愿次数：", bg="#f2f2f2", fg="#555555",
+                           font=("Microsoft YaHei UI", 9, "bold"), anchor="w")
+        _wl_lbl._af_bg_role = "panel"; _wl_lbl._af_fg_role = "subtext"
+        _wl_lbl.pack(side="left")
+        try:
+            _wl0 = max(1, min(10, int(self.cfg.get("charm_daily_limit", 3) or 3)))
+        except Exception:
+            _wl0 = 3
+        self.charm_daily_limit_var = tk.StringVar(value=str(_wl0))
+        self.charm_daily_limit_cb = ttk.Combobox(wish_row, textvariable=self.charm_daily_limit_var,
+                                                 values=tuple(str(i) for i in range(1, 11)), width=4, state="readonly")
+        self.charm_daily_limit_cb.pack(side="left", padx=(4, 4))
+        self.charm_daily_limit_cb.bind("<<ComboboxSelected>>", self._preview_charm_daily_limit)
+        _wl_hint = tk.Label(wish_row, text="次 / 天（默认 3 次；每点选一张符计 1 次，到 0 点自动重置，今日愿望会记在「今日事」里）",
+                            bg="#f2f2f2", fg="#666666", font=("Microsoft YaHei UI", 9), anchor="w")
+        _wl_hint._af_bg_role = "panel"; _wl_hint._af_fg_role = "subtext"
+        _wl_hint.pack(side="left", padx=(4, 0))
+        # 重置今日记录（抽签次数/抽签记录/许愿次数/许愿记录/已贴许愿符）
+        reset_row = tk.Frame(lf, bg="#f2f2f2")
+        reset_row.pack(fill="x", padx=8, pady=(8, 2))
+        self._reset_today_btn = tk.Button(
+            reset_row, text="重置今日记录", command=self._reset_today_records_ui,
+            bg="#8a3d28", fg="#fff2d6", activebackground="#a64a31", activeforeground="#ffffff",
+            relief="flat", bd=0, padx=14, pady=4, cursor="hand2",
+            font=("Microsoft YaHei UI", 9, "bold"))
+        self._reset_today_btn.pack(side="left")
+        _rst_hint = tk.Label(reset_row, text="清空今天的抽签次数与记录、许愿次数与记录，以及已贴上的许愿符（不影响设置，不可撤销）",
+                             bg="#f2f2f2", fg="#666666", font=("Microsoft YaHei UI", 9), anchor="w")
+        _rst_hint._af_bg_role = "panel"; _rst_hint._af_fg_role = "subtext"
+        _rst_hint.pack(side="left", padx=(10, 0))
+        style_hdr = tk.Label(lf, text="抽签形式（单选；点选后立刻生效，抽签时按它来）：", bg="#f2f2f2",
+                             fg="#555555", font=("Microsoft YaHei UI", 9, "bold"), anchor="w")
+        style_hdr._af_bg_role = "panel"; style_hdr._af_fg_role = "subtext"
+        style_hdr.pack(anchor="w", padx=8, pady=(8, 2))
+        self.lot_style_var = tk.StringVar(value=normalize_lot_style(self.cfg.get("lot_style")))
+        style_grid = tk.Frame(lf, bg="#f2f2f2")
+        style_grid.pack(fill="x", padx=8, pady=(0, 4))
+        for si, (skey, sname, sdesc) in enumerate(LOT_STYLE_OPTIONS):
+            rb = ttk.Radiobutton(style_grid, text=f"{sname}  ·  {sdesc}",
+                                 value=skey, variable=self.lot_style_var,
+                                 command=self._preview_lot_style)
+            rb.grid(row=si // 2, column=si % 2, sticky="w", padx=(0, 18), pady=2)
+        style_grid.columnconfigure(0, weight=1)
+        style_grid.columnconfigure(1, weight=1)
         self.charm_attached_var = tk.BooleanVar(value=bool(self.cfg.get("charm_attached_show", True)))
         AfCheck(lf, text="在悬浮窗下方一直显示已经贴上的许愿符（最多 3 张；不勾选＝隐藏已贴上的符）",
                 variable=self.charm_attached_var, command=self._preview_charm_toggle).pack(anchor="w", padx=6, pady=2)
@@ -4270,59 +4877,232 @@ class SettingsDialog(tk.Toplevel):
         self.charm_fade_total_cb.pack(side="left", padx=(6, 4))
         self.charm_fade_total_cb.bind("<<ComboboxSelected>>", self._preview_charm_fade)
         ttk.Label(fade_row, text="小时后完全消失").pack(side="left")
-        self._make_hint(lf, "符纸平时隐藏，悬停画框才显示；贴上后到设定时间会慢慢变透明消失。想提前去掉：左键双击符纸即可撕掉（右键也行）。")
+        self._make_hint(lf, "符纸平时隐藏，悬停画框才显示；贴上后到设定时间会慢慢变透明消失。想提前去掉：左键双击符纸或按住左键拖动即可撕掉（右键也行）。抽签同样悬停显示、双击画框可一起隐藏/显示；签谱至少保留一部，全部取消会回道门灵签。当天首次抽签会显示「今日首签」图签提示，签面未点「查看解释」前只显示签等、图标与签谱印；点左侧「今日事」可回看当天每一次抽签记录与签解。")
 
+    def _page_custom(self):
         # ============================================================ 自定义图片
-        inner = self._make_page("custom", "自定义图片", "把常用的 5 张图固定下来，鼠标右键即可随时切换并播放专属大屏特效")
-        lf = self._make_card(inner, "自定义图片 1–5",
+        inner = self._make_page("custom", "自定义图片", "最多可固定 20 张常用图；勾选「右键显示」的图片才会出现在右键菜单，默认勾选前 5 张")
+        lf = self._make_card(inner, "自定义图片 1–20",
                              "名称填「关公」等字样后，右键菜单会显示这个名字并自动套用对应特效；路径也可以直接粘贴。")
         s_grid = tk.Frame(lf, bg="#f2f2f2")
         s_grid.pack(fill="x", padx=6, pady=(2, 2))
-        for c, htxt in enumerate(["序号", "名称（右键显示）", "本地图片路径", "文件", "音效", "试放"]):
+        for c, htxt in enumerate(["图片 / 右键显示", "名称（右键显示）", "本地图片路径", "文件", "音效", "试放"]):
             hl = tk.Label(s_grid, text=htxt, bg="#f2f2f2", fg="#666666",
                           font=("Microsoft YaHei UI", 8))
             hl._af_bg_role = "panel"; hl._af_fg_role = "subtext"
             hl.grid(row=0, column=c, sticky="w", padx=(0, 8), pady=(0, 4))
         self.slot_vars = []
         slots_cfg = normalize_custom_slots(self.cfg.get("custom_slots"))
-        for i in range(5):
+        for i in range(CUSTOM_SLOT_COUNT):
             s = slots_cfg[i]
             nm_v = tk.StringVar(value=s["name"])
             pt_v = tk.StringVar(value=s["path"])
             sf_v = tk.BooleanVar(value=bool(s["sfx"]))
-            self.slot_vars.append({"name": nm_v, "path": pt_v, "sfx": sf_v})
-            tk.Label(s_grid, text=f"图片{i+1}", bg="#f2f2f2", font=("Microsoft YaHei UI", 9),
-                     width=6, anchor="w").grid(row=i + 1, column=0, sticky="w", pady=4)
-            ttk.Entry(s_grid, textvariable=nm_v, width=12).grid(row=i + 1, column=1, padx=(0, 8), pady=4)
-            ttk.Entry(s_grid, textvariable=pt_v, width=42).grid(row=i + 1, column=2, sticky="ew", padx=(0, 6), pady=4)
+            sh_v = tk.BooleanVar(value=bool(s.get("show", i < CUSTOM_SLOT_DEFAULT_SHOW)))
+            self.slot_vars.append({"name": nm_v, "path": pt_v, "sfx": sf_v, "show": sh_v})
+            chk_show = AfCheck(s_grid, text=f"图片{i+1}", variable=sh_v, command=self._schedule_preview, cursor="hand2")
+            chk_show.grid(row=i + 1, column=0, sticky="w", padx=(0, 10), pady=2)
+            ent_name = ttk.Entry(s_grid, textvariable=nm_v, width=13)
+            ent_name.grid(row=i + 1, column=1, padx=(0, 8), pady=2)
+            ent_path = ttk.Entry(s_grid, textvariable=pt_v, width=27)
+            ent_path.grid(row=i + 1, column=2, sticky="ew", padx=(0, 6), pady=2)
             sb = tk.Frame(s_grid, bg="#f2f2f2")
-            sb.grid(row=i + 1, column=3, padx=(0, 6), pady=4)
-            ttk.Button(sb, text="选择…", width=7, command=lambda idx=i: self._pick_slot_file(idx)).pack(side="left")
-            ttk.Button(sb, text="清空", width=5, command=lambda idx=i: self._clear_slot_file(idx)).pack(side="left", padx=(4, 0))
-            AfCheck(s_grid, text="开", variable=sf_v,
-                            command=self._schedule_preview).grid(row=i + 1, column=4, sticky="w", padx=(0, 14), pady=4)
-            ttk.Button(s_grid, text="▶ 试放", width=7,
-                       command=lambda idx=i: self._test_slot_fx(idx)).grid(row=i + 1, column=5, sticky="w", pady=4)
+            sb.grid(row=i + 1, column=3, padx=(0, 6), pady=2)
+            btn_pick = ttk.Button(sb, text="选择…", width=6, command=lambda idx=i: self._pick_slot_file(idx))
+            btn_pick.pack(side="left")
+            btn_clr = ttk.Button(sb, text="清空", width=4, command=lambda idx=i: self._clear_slot_file(idx))
+            btn_clr.pack(side="left", padx=(4, 0))
+            chk_sfx = AfCheck(s_grid, text="开", variable=sf_v, command=self._schedule_preview)
+            chk_sfx.grid(row=i + 1, column=4, sticky="w", padx=(0, 12), pady=2)
+            btn_try = ttk.Button(s_grid, text="▶ 试放", width=6, command=lambda idx=i: self._test_slot_fx(idx))
+            btn_try.grid(row=i + 1, column=5, sticky="w", pady=2)
+            for hw in (chk_show, ent_name, ent_path, sb, btn_pick, btn_clr, chk_sfx, btn_try):
+                try:
+                    hw.bind("<Enter>", lambda e, idx=i: self._slot_hover_enter(idx), add="+")
+                    hw.bind("<Leave>", lambda e: self._slot_hover_leave(), add="+")
+                except Exception:
+                    pass
         s_grid.columnconfigure(2, weight=1)
-        self._make_hint(lf, "「试放」会用当前未保存的设置立刻预览该图片的大屏特效；总开关与透明度在「特效与挂件」页。")
+        self._make_hint(lf, "勾选「右键显示」后，该图片才会出现在悬浮窗右键菜单里（默认只显示前 5 张）。鼠标停留在任意一行（例如「图片1」）上会浮出所选图片的缩略图，方便直接确认当前图片的样子。「试放」会用当前未保存的设置立刻预览该图片的大屏特效；总开关与透明度在「特效与挂件」页。")
 
+    def _page_shortcuts(self):
         # ============================================================ 快捷键
-        inner = self._make_page("shortcuts", "快捷键", "给常用操作分配键盘按键，双手不用离开键盘")
+        inner = self._make_page("shortcuts", "快捷键", "给常用操作录入单键或组合键，双手不用离开键盘")
         lf = self._make_card(inner, "自定义快捷键",
-                             "先在桌面点一下悬浮窗让它拿到焦点，再按键盘；同一个按键只分配给一个动作（按下面顺序优先），选「（不设置）」表示不启用。")
+                             "点「设置」或按键框后直接按键盘录入单键 / 组合键（支持 Ctrl、Alt、Shift）；Esc 取消，点「清除」停用。")
         kg = tk.Frame(lf, bg="#f2f2f2")
-        kg.pack(fill="x", padx=6, pady=4)
+        kg.pack(fill="x", padx=6, pady=(4, 2))
         cur_sc = normalize_shortcuts(self.cfg.get("shortcuts"))
         self.shortcut_vars = {}
+        self._shortcut_entries = {}
+        self._shortcut_btns = {}
+        self._shortcut_capture_act = None
+        self._shortcut_capture_prev = None
+        half = 6
         for i, (act, act_name) in enumerate(SHORTCUT_ACTIONS):
-            r, c = i // 3, (i % 3) * 3
-            ttk.Label(kg, text=act_name).grid(row=r, column=c, sticky="w", padx=(0, 6), pady=4)
-            var = tk.StringVar(value=cur_sc.get(act) or SHORTCUT_KEY_NONE)
+            grp, row = i // half, i % half
+            c = grp * 4
+            ttk.Label(kg, text=act_name).grid(row=row, column=c, sticky="w",
+                                              padx=(0, 8) if grp == 0 else (26, 8), pady=5)
+            kg.grid_columnconfigure(c, minsize=126)
+            var = tk.StringVar(value=shortcut_canonical(cur_sc.get(act)) or SHORTCUT_KEY_NONE)
             self.shortcut_vars[act] = var
-            cb = ttk.Combobox(kg, textvariable=var, values=SHORTCUT_KEYS, state="readonly", width=10)
-            cb.grid(row=r, column=c + 1, sticky="w", padx=(0, 22), pady=4)
-            cb.bind("<<ComboboxSelected>>", lambda e: self._schedule_preview())
+            ent = ttk.Entry(kg, textvariable=var, width=15, state="readonly", justify="center", cursor="hand2")
+            ent.grid(row=row, column=c + 1, sticky="w", padx=(0, 6), pady=5)
+            ent.bind("<Button-1>", lambda e, a=act: self._shortcut_begin_capture(a))
+            ent.bind("<KeyPress>", self._on_shortcut_capture_key)
+            self._shortcut_entries[act] = ent
+            btn = ttk.Button(kg, text="设置", width=5, command=lambda a=act: self._shortcut_button(a))
+            btn.grid(row=row, column=c + 2, sticky="w", padx=(0, 4), pady=5)
+            self._shortcut_btns[act] = btn
+            clr = ttk.Button(kg, text="清除", width=4, command=lambda a=act: self._shortcut_clear(a))
+            clr.grid(row=row, column=c + 3, sticky="w", pady=5)
+        self._sc_status = tk.Label(lf, text="", bg="#f2f2f2", fg="#777777",
+                                   font=("Microsoft YaHei UI", 8), anchor="w", justify="left")
+        self._sc_status._af_bg_role = "panel"; self._sc_status._af_fg_role = "subtext"
+        self._sc_status.pack(anchor="w", padx=6, pady=(6, 0))
+        self._sc_status_blank = tk.Label(lf, text="", bg="#f2f2f2", fg="#777777",
+                                         font=("Microsoft YaHei UI", 8), anchor="w")
+        self._sc_status_blank._af_bg_role = "panel"; self._sc_status_blank._af_fg_role = "subtext"
+        self._sc_status_blank.pack(anchor="w", padx=2, pady=(0, 0))
+        self._make_hint(lf, "先在桌面点一下悬浮窗让它拿到焦点，再按键盘；同一个按键组合只分配给一个动作（重复时会被拦下并提示），不需要时点「清除」即可。")
+        self._make_hint(lf, "「显示 / 隐藏悬浮窗」：悬浮窗可见时按一下隐藏到任务栏；隐藏后同样按这个快捷键即可恢复显示（隐藏期间也会在后台全局监听）。")
+        try:
+            self.bind("<KeyPress>", self._on_shortcut_capture_key, add="+")
+        except Exception:
+            pass
 
+    def _shortcut_button(self, act):
+        if getattr(self, "_shortcut_capture_act", None) == act:
+            self._shortcut_cancel_capture()
+        else:
+            self._shortcut_begin_capture(act)
+        return "break"
+
+    def _shortcut_begin_capture(self, act):
+        try:
+            self._shortcut_cancel_capture()
+            var = self.shortcut_vars.get(act)
+            if var is None:
+                return "break"
+            self._shortcut_capture_act = act
+            self._shortcut_capture_prev = var.get()
+            var.set("请按键…")
+            btn = self._shortcut_btns.get(act)
+            if btn is not None:
+                btn.configure(text="取消")
+            name = dict(SHORTCUT_ACTIONS).get(act, act)
+            try:
+                self._sc_status.configure(text="正在设置「%s」：请在键盘上按下按键或组合键（可带 Ctrl / Alt / Shift），按 Esc 取消" % name,
+                                          fg="#2563a8")
+            except Exception:
+                pass
+            ent = self._shortcut_entries.get(act)
+            if ent is not None:
+                try:
+                    ent.focus_set()
+                except Exception:
+                    pass
+            try:
+                self.lift()
+                self.focus_force()
+            except Exception:
+                pass
+            try:
+                if ent is not None:
+                    ent.focus_set()
+            except Exception:
+                pass
+        except Exception:
+            pass
+        return "break"
+
+    def _shortcut_cancel_capture(self):
+        act = getattr(self, "_shortcut_capture_act", None)
+        if not act:
+            return
+        try:
+            var = self.shortcut_vars.get(act)
+            prev = getattr(self, "_shortcut_capture_prev", None)
+            if var is not None and prev is not None:
+                var.set(prev)
+            btn = self._shortcut_btns.get(act)
+            if btn is not None:
+                btn.configure(text="设置")
+            try:
+                self._sc_status.configure(text="", fg="#777777")
+            except Exception:
+                pass
+        except Exception:
+            pass
+        self._shortcut_capture_act = None
+        self._shortcut_capture_prev = None
+
+    def _shortcut_clear(self, act):
+        try:
+            if getattr(self, "_shortcut_capture_act", None) == act:
+                self._shortcut_cancel_capture()
+            var = self.shortcut_vars.get(act)
+            if var is not None:
+                var.set(SHORTCUT_KEY_NONE)
+            try:
+                self._sc_status.configure(text="已清除「%s」的快捷键" % dict(SHORTCUT_ACTIONS).get(act, act),
+                                          fg="#777777")
+            except Exception:
+                pass
+            self._schedule_preview()
+        except Exception:
+            pass
+        return "break"
+
+    def _on_shortcut_capture_key(self, e):
+        act = getattr(self, "_shortcut_capture_act", None)
+        if not act:
+            return None
+        try:
+            key = shortcut_event_key(e)
+            if key == "Escape":
+                self._shortcut_cancel_capture()
+                return "break"
+            if not key:
+                # 只按下了 Ctrl / Alt / Shift 本身，继续等主键
+                return "break"
+            mods = shortcut_event_mods(e)
+            combo = shortcut_format(mods, key)
+            for other, var in self.shortcut_vars.items():
+                if other == act:
+                    continue
+                ov = var.get()
+                if not ov or ov == SHORTCUT_KEY_NONE:
+                    continue
+                if shortcut_canonical(ov) == combo:
+                    try:
+                        self._sc_status.configure(
+                            text="「%s」已被「%s」使用，请换一个按键组合（按 Esc 取消）" % (
+                                combo, dict(SHORTCUT_ACTIONS).get(other, other)), fg="#b23a2a")
+                    except Exception:
+                        pass
+                    return "break"
+            var = self.shortcut_vars.get(act)
+            if var is not None:
+                var.set(combo)
+            btn = self._shortcut_btns.get(act)
+            if btn is not None:
+                btn.configure(text="设置")
+            self._shortcut_capture_act = None
+            self._shortcut_capture_prev = None
+            try:
+                self._sc_status.configure(
+                    text="已设置「%s」= %s（点「保存」或「应用」后生效）" % (
+                        dict(SHORTCUT_ACTIONS).get(act, act), combo), fg="#2d7a3e")
+            except Exception:
+                pass
+            self._schedule_preview()
+            return "break"
+        except Exception:
+            return "break"
+
+    def _page_about(self):
         # ============================================================ 关于
         inner = self._make_page("about", "关于", "版本信息、数据位置与使用小贴士")
         lf = self._make_card(inner, f"{APP_NAME}  V{VERSION}")
@@ -4330,7 +5110,7 @@ class SettingsDialog(tk.Toplevel):
                  font=("Microsoft YaHei UI", 10, "bold"), anchor="w").pack(anchor="w", padx=6, pady=(2, 6))
         for line in (
             "播放引擎：纯本地 2D 绘制，不调用 GPU；空闲时自动降频，尽量少占 CPU、内存与磁盘。",
-            "图源：在线图库 / 本地文件夹 / 自定义网址 / 自定义图片 1–5 / 内置 10 张霸气关公。",
+            "图源：在线图库 / 本地文件夹 / 自定义网址 / 自定义图片 1–20（可勾选右键显示）/ 内置 10 张霸气关公。",
         ):
             l = tk.Label(lf, text=line, bg="#f2f2f2", fg="#777777", font=("Microsoft YaHei UI", 9), anchor="w")
             l._af_bg_role = "panel"; l._af_fg_role = "subtext"
@@ -4362,6 +5142,18 @@ class SettingsDialog(tk.Toplevel):
         ttk.Entry(urow, textvariable=self.update_repo_var, width=30).pack(side="left", padx=(10, 10))
         self.update_btn = ttk.Button(urow, text="检查更新", command=self._check_update)
         self.update_btn.pack(side="left")
+        # 「检查更新」下方：可点击直达浏览器打开开源仓库地址
+        self.repo_link_var = tk.StringVar(value=self._repo_link_text())
+        self.repo_link_lbl = tk.Label(lf, textvariable=self.repo_link_var, bg="#f2f2f2", fg="#2563a8",
+                                      cursor="hand2", font=("Microsoft YaHei UI", 9, "underline"),
+                                      anchor="w", justify="left")
+        self.repo_link_lbl._af_bg_role = "panel"
+        self.repo_link_lbl.pack(anchor="w", padx=6, pady=(0, 3))
+        self.repo_link_lbl.bind("<Button-1>", lambda e: self._open_repo_link())
+        try:
+            self.update_repo_var.trace_add("write", lambda *_a: self._refresh_repo_link())
+        except Exception:
+            pass
         self.update_status_var = tk.StringVar(
             value=f"当前版本 V{VERSION}；已默认填好更新仓库，点「检查更新」即可检查最新版本。")
         ust = tk.Label(lf, textvariable=self.update_status_var, bg="#f2f2f2", fg="#777777",
@@ -4397,25 +5189,13 @@ class SettingsDialog(tk.Toplevel):
             "• 移动：按住画面中间拖动；缩放：鼠标移到任意边缘或四角，出现缩放箭头后拖动。",
             "• 切图：鼠标悬停会显示快捷按钮栏；也可以右键菜单或使用快捷键。",
             "• 大屏特效：右键菜单点「霸气关公」图片即可播放；也可以到「特效与挂件」页试放 10 款。",
-            "• 许愿符：鼠标移到画框上，左侧才出现「许愿符」挂件；点一下浮出 3 张好运符，点中的符会飘到画框最下方一直贴住。",
+            "• 许愿符 / 抽签：鼠标移到画框上，左侧出现「许愿符」与「抽签」；许愿符点一下浮出 3 张符，抽签点一下摇签后从 3 个签背里点一个翻面看今日签文。双击画框可同时隐藏/显示这两个挂件。",
             "• 关闭：点快捷按钮栏的「关闭」会把画框收进任务栏托盘，点托盘小图标即可唤回。",
         ):
             l = tk.Label(lf, text=line, bg="#f2f2f2", fg="#777777", font=("Microsoft YaHei UI", 9),
                          justify="left", anchor="w")
             l._af_bg_role = "panel"; l._af_fg_role = "subtext"
             l.pack(anchor="w", padx=6, pady=2)
-
-        # 变量变化时实时预览（输入框 / 下拉框）
-        for v in (self.interval_var, self.width_var, self.height_var,
-                  self.fit_label_var, self.frame_label_var):
-            try:
-                v.trace_add("write", lambda *_a: self._schedule_preview())
-            except Exception:
-                pass
-
-        # 默认打开「常规」页
-        self._active_page = "general"
-        self._show_page("general")
 
     # ---- helpers
     def _frame_label(self, value):
@@ -4743,6 +5523,22 @@ class SettingsDialog(tk.Toplevel):
         try:
             on = bool(self.charm_var.get())
             self.app.cfg["charm_enabled"] = on
+            if hasattr(self, "lot_var"):
+                self.app.cfg["lot_enabled"] = bool(self.lot_var.get())
+            if hasattr(self, "lot_style_var"):
+                self.app.cfg["lot_style"] = normalize_lot_style(self.lot_style_var.get())
+            if hasattr(self, "lot_deck_vars"):
+                self.app.cfg["lot_decks"] = normalize_lot_decks([k for k in LOT_DECK_KEYS if bool(self.lot_deck_vars[k].get())])
+            if hasattr(self, "lot_daily_limit_var"):
+                try:
+                    self.app.cfg["lot_daily_limit"] = max(1, min(10, int(self.lot_daily_limit_var.get())))
+                except Exception:
+                    pass
+            if hasattr(self, "charm_daily_limit_var"):
+                try:
+                    self.app.cfg["charm_daily_limit"] = max(1, min(10, int(self.charm_daily_limit_var.get())))
+                except Exception:
+                    pass
             self.app.cfg["charm_attached_show"] = bool(self.charm_attached_var.get())
             if hasattr(self.app, "_charms_apply_enabled"):
                 self.app._charms_apply_enabled()
@@ -4750,8 +5546,131 @@ class SettingsDialog(tk.Toplevel):
             pass
         self._schedule_preview()
 
+    def _preview_lot_style(self, schedule=True):
+        """设置里切换抽签形式：立刻写入当前配置并收起进行中的抽签。"""
+        try:
+            style = normalize_lot_style(self.lot_style_var.get())
+        except Exception:
+            style = "three"
+        try:
+            self.lot_style_var.set(style)
+            self.app.cfg["lot_style"] = style
+            if hasattr(self.app, "_charms_apply_enabled"):
+                self.app._charms_apply_enabled()
+        except Exception:
+            pass
+        if schedule:
+            self._schedule_preview()
+
+    def _preview_lot_decks(self, schedule=True):
+        """设置里勾选/取消签谱：至少保留一部；立刻写入当前配置并收起进行中的抽签。"""
+        try:
+            if hasattr(self, "lot_deck_vars"):
+                keys = [k for k in LOT_DECK_KEYS if bool(self.lot_deck_vars[k].get())]
+                if not keys:
+                    keys = ["daomen"]
+                for k, var in self.lot_deck_vars.items():
+                    var.set(k in keys)
+                self.app.cfg["lot_decks"] = normalize_lot_decks(keys)
+                if hasattr(self.app, "_charms_apply_enabled"):
+                    self.app._charms_apply_enabled()
+        except Exception:
+            pass
+        if schedule:
+            self._schedule_preview()
+
+    def _preview_lot_daily_limit(self, _ev=None, schedule=True):
+        """设置里切换每日抽签次数上限（1–10 次，立刻写入当前配置）。"""
+        try:
+            v = max(1, min(10, int(self.lot_daily_limit_var.get())))
+            self.lot_daily_limit_var.set(str(v))
+            self.app.cfg["lot_daily_limit"] = v
+        except Exception:
+            pass
+        if schedule:
+            self._schedule_preview()
+
+    def _preview_charm_daily_limit(self, _ev=None, schedule=True):
+        """设置里切换每日许愿次数上限（1–10 次，默认 3 次，立刻写入当前配置）。"""
+        try:
+            v = max(1, min(10, int(self.charm_daily_limit_var.get())))
+            self.charm_daily_limit_var.set(str(v))
+            self.app.cfg["charm_daily_limit"] = v
+            if hasattr(self.app, "_charm_daily_sync"):
+                self.app._charm_daily_sync()
+        except Exception:
+            pass
+        if schedule:
+            self._schedule_preview()
+
+    def _reset_today_records_ui(self):
+        """设置里的「重置今日记录」：清空当天抽签/许愿次数与记录以及已贴许愿符。"""
+        try:
+            ok = messagebox.askyesno(
+                "重置今日记录",
+                "确定清空今天的抽签次数与记录、许愿次数与记录，以及已贴上的许愿符吗？\n\n设置不会改变；此操作不可撤销。",
+                parent=self)
+            if not ok:
+                return
+            self.app.reset_today_records()
+            self.app.toast("今日记录已重置", 1900)
+        except Exception:
+            pass
+
+    def _incense_offset_text(self, off):
+        try:
+            off = float(off)
+        except Exception:
+            off = 0.0
+        if abs(off) < 0.5:
+            return "居中"
+        if off > 0:
+            return "向上 %d%%" % int(round(off))
+        return "向下 %d%%" % int(round(-off))
+
+    def _on_border_smoke_toggle(self):
+        """设置里开关边框烟雾：立刻写入当前配置并刷新预览。"""
+        try:
+            on = bool(self.border_smoke_var.get())
+            self.app.cfg["border_smoke_enabled"] = on
+        except Exception:
+            pass
+        self._schedule_preview()
+
+    def _on_border_smoke_density(self, _ev=None, schedule=True):
+        """设置里调整边框烟雾浓淡（0–200%）：更新标签、写入当前配置并刷新预览。"""
+        try:
+            d = max(0.0, min(2.0, float(self.border_smoke_density_var.get())))
+            self.app.cfg["border_smoke_density"] = round(d, 2)
+            if getattr(self, "_border_smoke_lbl", None) is not None:
+                self._border_smoke_lbl.config(text=f"{int(round(d * 100))}%")
+        except Exception:
+            pass
+        if schedule:
+            self._schedule_preview()
+
+    def _on_incense_layout(self, _ev=None, schedule=True):
+        """设置里调整上香仪式大小与上下位置：更新数值标签并写入当前配置。"""
+        try:
+            sc = max(0.60, min(1.60, float(self.incense_scale_var.get())))
+            self.app.cfg["incense_scale"] = round(sc, 2)
+            if getattr(self, "_incense_scale_lbl", None) is not None:
+                self._incense_scale_lbl.config(text=f"{int(round(sc * 100))}%")
+        except Exception:
+            pass
+        try:
+            off = max(-30.0, min(30.0, float(self.incense_offset_var.get())))
+            self.app.cfg["incense_offset_pct"] = round(off, 1)
+            if getattr(self, "_incense_offset_lbl", None) is not None:
+                self._incense_offset_lbl.config(text=self._incense_offset_text(off))
+        except Exception:
+            pass
+        if schedule:
+            self._incense_preview_pending = True
+            self._schedule_preview()
+
     def _on_incense_type_change(self, schedule=True):
-        """设置里切换上香香型：刷新说明文字并实时预览到配置（从下一次三击上香生效）。"""
+        """设置里切换上香香型：刷新说明文字并实时预览到配置（从下一次双击上香生效）。"""
         try:
             key = normalize_incense_type(self.incense_type_var.get())
         except Exception:
@@ -4767,10 +5686,11 @@ class SettingsDialog(tk.Toplevel):
         except Exception:
             pass
         if schedule:
+            self._incense_preview_pending = True
             self._schedule_preview()
 
     def _incense_preview_photo(self, st):
-        """生成某一种香型的三支香悬浮预览图（缓存复用，与三击上香用同一套香束绘制）。"""
+        """生成某一种香型的三支香悬浮预览图（缓存复用，与双击上香用同一套香束绘制）。"""
         cache = getattr(self, "_incense_thumb_cache", None)
         if cache is None:
             cache = {}
@@ -4778,33 +5698,131 @@ class SettingsDialog(tk.Toplevel):
         sid = st["id"]
         if sid in cache:
             return cache[sid]
+        if sid == "panxiang":
+            photo = ImageTk.PhotoImage(self._panxiang_preview_image())
+            cache[sid] = photo
+            return photo
         CW, CH = 236, 246
         im = Image.new("RGBA", (CW, CH), (20, 15, 12, 255))
-        dr = ImageDraw.Draw(im, "RGBA")
-        # 暖金色光晕底
+        # 暖金色光晕底（独立图层叠加，避免覆写 RGBA 透明度）
+        halo = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
+        hd = ImageDraw.Draw(halo, "RGBA")
         for r, a in ((112, 22), (84, 34), (58, 48), (36, 64)):
-            dr.ellipse((CW / 2 - r, 124 - r * 1.06, CW / 2 + r, 124 + r * 1.06),
+            hd.ellipse((CW / 2 - r, 124 - r * 1.06, CW / 2 + r, 124 + r * 1.06),
                        fill=(255, 168, 70, a))
-        dr.rounded_rectangle((1, 1, CW - 2, CH - 2), radius=14, outline=(190, 146, 74, 210), width=2)
+        im = Image.alpha_composite(im, halo)
+        dr = ImageDraw.Draw(im, "RGBA")
+        dr.rounded_rectangle((1, 1, CW - 2, CH - 2), radius=14, outline=(190, 146, 74, 255), width=2)
         length = 190.0
         gap = st["gap"] * 2.25
         wpx = st["w"] * 2.25
         bundle = self.app._incense_style_sprite(st, gap, wpx, length)
-        bx = int(round((CW - bundle.width) / 2.0))
+        pad = 6
         by = 24
-        im.alpha_composite(bundle, (bx, by))
+        bottom_y = by + pad + length
+        fan_bh = max(1.2, wpx * 0.28)
+        fan_top = max(gap * 1.35, wpx * 3.2)
+        theta = math.atan2(fan_top - fan_bh, length)
+        # 底部柔和落影
+        shadow = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(shadow, "RGBA")
+        sd.ellipse((CW / 2 - 72, by + length + 4, CW / 2 + 72, by + length + 24), fill=(0, 0, 0, 120))
+        im = Image.alpha_composite(im, shadow)
+        # 与双击上香一致：三支香上开下合（底部捏在一起，上端略微散开）
+        sticks_layer = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
+        M = 40
+        parts = []
+        for k in range(3):
+            xc = bundle.width / 2.0 + (k - 1) * gap
+            half = max(gap * 0.5, wpx * 0.62)
+            x0 = max(0, int(math.floor(xc - half)))
+            x1 = min(bundle.width, int(math.ceil(xc + half)))
+            part = bundle.crop((x0, 0, x1, bundle.height))
+            sc = Image.new("RGBA", (part.width + 2 * M, part.height), (0, 0, 0, 0))
+            sc.paste(part, (M, 0))
+            ax = M + (xc - x0)
+            ay = pad + length
+            if k != 1:
+                ang = math.degrees(theta if k == 0 else -theta)
+                sc = sc.rotate(ang, resample=Image.BICUBIC, center=(ax, ay), expand=False)
+            bx = CW / 2.0 + (k - 1) * fan_bh
+            parts.append((sc, (int(round(bx - ax)), int(round(bottom_y - ay)))))
+        for sc, pos in (parts[0], parts[2], parts[1]):
+            sticks_layer.alpha_composite(sc, pos)
+        stick_mask = Image.new("L", (CW, CH), 0)
+        ImageDraw.Draw(stick_mask).rounded_rectangle((1, 1, CW - 2, CH - 2), radius=14, fill=255)
+        im = Image.composite(Image.alpha_composite(im, sticks_layer), im, stick_mask)
         # 香头火光
-        tip_y = by + 6
+        glow = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow, "RGBA")
+        tip_y = bottom_y - length * math.cos(theta)
         for k in (-1, 0, 1):
-            tx = CW / 2.0 + k * gap
+            tx = CW / 2.0 + k * fan_top
             for rr, col, aa in ((10.0, (255, 116, 30), 48), (5.2, (255, 150, 46), 125),
                                 (2.6, (255, 196, 78), 220), (1.4, (255, 248, 214), 250)):
-                dr.ellipse((tx - rr, tip_y - rr, tx + rr, tip_y + rr), fill=(col[0], col[1], col[2], aa))
-        # 底部柔和落影
-        dr.ellipse((CW / 2 - 72, by + length + 4, CW / 2 + 72, by + length + 24), fill=(0, 0, 0, 120))
-        photo = ImageTk.PhotoImage(im)
+                gd.ellipse((tx - rr, tip_y - rr, tx + rr, tip_y + rr), fill=(col[0], col[1], col[2], aa))
+        im = Image.alpha_composite(im, glow)
+        photo = ImageTk.PhotoImage(im.convert("RGB"))
         cache[sid] = photo
         return photo
+
+    def _panxiang_preview_image(self):
+        """设置里「盘香」选项的悬浮预览：吊挂盘旋香 + 小香炉，与双击上香用同一套螺旋几何。"""
+        CW, CH = 236, 246
+        im = Image.new("RGBA", (CW, CH), (20, 15, 12, 255))
+        # 暖金底光先用独立图层叠加，避免直接覆写 RGBA 透明度
+        halo = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
+        hd = ImageDraw.Draw(halo, "RGBA")
+        for r, a in ((112, 20), (84, 32), (58, 46), (36, 62)):
+            hd.ellipse((CW / 2 - r, 122 - r * 1.04, CW / 2 + r, 122 + r * 1.04), fill=(255, 168, 70, a))
+        im = Image.alpha_composite(im, halo)
+        dr = ImageDraw.Draw(im, "RGBA")
+        dr.rounded_rectangle((1, 1, CW - 2, CH - 2), radius=14, outline=(190, 146, 74, 255), width=2)
+        pivot_x, pivot_y = CW / 2.0, 58.0
+        geo = {"pivot_x": pivot_x, "pivot_y": pivot_y, "r_out": 62.0, "r_in": 17.0,
+               "turns": 2.5, "width": 6.2}
+        # 吊绳与小铜钩
+        dr.line([(pivot_x, 10), (pivot_x, pivot_y)], fill=(150, 26, 24, 255), width=3)
+        dr.line([(pivot_x, 10), (pivot_x, pivot_y)], fill=(244, 194, 104, 255), width=1)
+        dr.ellipse((pivot_x - 4, pivot_y - 5, pivot_x + 4, pivot_y + 3),
+                   outline=(244, 202, 114, 255), width=2)
+        # 小香炉
+        bx = CW / 2.0
+        shadow = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(shadow, "RGBA")
+        sd.ellipse((bx - 58, 206, bx + 58, 224), fill=(0, 0, 0, 95))
+        im = Image.alpha_composite(im, shadow)
+        dr = ImageDraw.Draw(im, "RGBA")
+        dr.arc((bx - 40, 194, bx + 40, 236), 0, 180, fill=(196, 150, 84, 255), width=3)
+        dr.rounded_rectangle((bx - 46, 194, bx + 46, 204), radius=5,
+                             fill=(146, 104, 54, 255), outline=(228, 184, 108, 255), width=2)
+        dr.ellipse((bx - 12, 190, bx + 12, 201), fill=(40, 26, 16, 255))
+        # 盘香（2x 超采样叠到预览图上）
+        SC = 2
+        ov = Image.new("RGBA", (CW * SC, CH * SC), (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov, "RGBA")
+        pts_l = self.app._panxiang_points(geo["r_out"], geo["r_in"], geo["turns"], 0.0, 1.0, 240)
+        pts = [((pivot_x + px) * SC, (pivot_y + py) * SC) for px, py in pts_l]
+        Wc = geo["width"] * SC
+        od.line(pts, fill=(255, 188, 96, 46), width=int(round(Wc)) + 14, joint="curve")
+        od.line(pts, fill=(44, 20, 10, 235), width=int(round(Wc)) + 6, joint="curve")
+        od.line(pts, fill=(158, 94, 54, 255), width=int(round(Wc)), joint="curve")
+        hp = [(px - Wc * 0.16, py - Wc * 0.14) for px, py in pts]
+        od.line(hp, fill=(250, 200, 132, 245), width=max(2, int(round(Wc * 0.36))), joint="curve")
+        dp = [(px + Wc * 0.18, py + Wc * 0.16) for px, py in pts]
+        od.line(dp, fill=(96, 48, 24, 170), width=max(1, int(round(Wc * 0.22))), joint="curve")
+        ov = ov.resize((CW, CH), Image.LANCZOS)
+        im = Image.alpha_composite(im, ov)
+        # 火头光晕
+        glow = Image.new("RGBA", (CW, CH), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow, "RGBA")
+        ex = pivot_x
+        ey = pivot_y + geo["r_in"] + geo["r_out"]
+        for rr, col, aa in ((12.0, (255, 116, 30), 55), (6.5, (255, 150, 46), 130),
+                            (3.2, (255, 200, 84), 225), (1.6, (255, 248, 214), 250)):
+            gd.ellipse((ex - rr, ey - rr, ex + rr, ey + rr), fill=(col[0], col[1], col[2], aa))
+        im = Image.alpha_composite(im, glow)
+        return im.convert("RGB")
 
     def _cancel_incense_hover_hide(self):
         try:
@@ -4871,6 +5889,52 @@ class SettingsDialog(tk.Toplevel):
             pass
 
     # ---- 实时预览 & 配置收集
+    def _refresh_toolbar_order(self, select=None):
+        try:
+            lb = getattr(self, "order_list", None)
+            if lb is None:
+                return
+            lb.delete(0, "end")
+            for k in normalize_toolbar_order(getattr(self, "toolbar_order", None)):
+                lb.insert("end", TOOLBAR_ACTION_NAMES.get(k, k))
+            if select is not None:
+                try:
+                    lb.selection_set(int(select))
+                    lb.see(int(select))
+                except Exception:
+                    pass
+            elif lb.size() > 0:
+                lb.selection_set(0)
+        except Exception:
+            pass
+
+    def _move_toolbar_order(self, delta):
+        try:
+            lb = self.order_list
+            sel = lb.curselection()
+            if not sel:
+                return
+            i = int(sel[0])
+            order = normalize_toolbar_order(getattr(self, "toolbar_order", None))
+            n = len(order)
+            if n <= 1:
+                return
+            if delta <= -999:
+                j = 0
+            elif delta >= 999:
+                j = n - 1
+            else:
+                j = max(0, min(n - 1, i + int(delta)))
+            if j == i:
+                return
+            k = order.pop(i)
+            order.insert(j, k)
+            self.toolbar_order = order
+            self._refresh_toolbar_order(select=j)
+            self._schedule_preview()
+        except Exception:
+            pass
+
     def _schedule_preview(self, *_a):
         """界面改动后 150ms 防抖，实时把效果预览到悬浮窗（不写盘；取消会还原）。"""
         if getattr(self, "_closing", False) or not hasattr(self, "glow_var"):
@@ -4897,6 +5961,12 @@ class SettingsDialog(tk.Toplevel):
             self.app.preview_config(cfg)
         except Exception:
             pass
+        if getattr(self, "_incense_preview_pending", False):
+            self._incense_preview_pending = False
+            try:
+                self.app._preview_incense_layout()
+            except Exception:
+                pass
 
     def _on_preset_toggle(self):
         self._refresh_sources_combo()
@@ -4940,7 +6010,7 @@ class SettingsDialog(tk.Toplevel):
         except Exception:
             cfg["frame_fixed"] = 0
         cfg["frame_glow"] = bool(self.glow_var.get())
-        cfg["theme_fx"] = bool(self.theme_fx_var.get())
+        cfg["theme_fx"] = bool(self.theme_fx_var.get()) if hasattr(self, "theme_fx_var") else bool(cfg.get("theme_fx", True))
         try:
             cfg["slot_fx"] = bool(self.slot_fx_var.get())
         except Exception:
@@ -4954,16 +6024,34 @@ class SettingsDialog(tk.Toplevel):
         except Exception:
             cfg["incense_type"] = normalize_incense_type(cfg.get("incense_type", "hongjin"))
         try:
+            cfg["incense_scale"] = round(max(0.60, min(1.60, float(self.incense_scale_var.get()))), 2)
+        except Exception:
+            cfg["incense_scale"] = round(max(0.60, min(1.60, float(cfg.get("incense_scale", 1.0)))), 2)
+        try:
+            cfg["incense_offset_pct"] = round(max(-30.0, min(30.0, float(self.incense_offset_var.get()))), 1)
+        except Exception:
+            cfg["incense_offset_pct"] = round(max(-30.0, min(30.0, float(cfg.get("incense_offset_pct", 0.0)))), 1)
+        try:
+            cfg["border_smoke_enabled"] = bool(self.border_smoke_var.get())
+        except Exception:
+            cfg["border_smoke_enabled"] = bool(cfg.get("border_smoke_enabled", True))
+        try:
+            cfg["border_smoke_density"] = round(max(0.0, min(2.0, float(self.border_smoke_density_var.get()))), 2)
+        except Exception:
+            cfg["border_smoke_density"] = round(max(0.0, min(2.0, float(cfg.get("border_smoke_density", 0.75)))), 2)
+        try:
             cfg["custom_slots"] = normalize_custom_slots([
                 {"name": sv["name"].get().strip()[:24], "path": sv["path"].get().strip(),
-                 "sfx": bool(sv["sfx"].get())} for sv in self.slot_vars])
+                 "sfx": bool(sv["sfx"].get()), "show": bool(sv.get("show").get()) if sv.get("show") is not None else False}
+                for sv in self.slot_vars])
         except Exception:
             cfg["custom_slots"] = normalize_custom_slots(cfg.get("custom_slots"))
         cfg["click_to_wallpaper"] = bool(self.click_var.get())
+        cfg["taskbar_click_popup"] = bool(self.taskbar_click_var.get()) if hasattr(self, "taskbar_click_var") else bool(cfg.get("taskbar_click_popup", True))
         cfg["topmost"] = bool(self.topmost_var.get())
-        cfg["show_label"] = bool(self.label_var.get())
-        cfg["hover_show_label"] = bool(self.hover_label_var.get())
-        cfg["hover_toolbar"] = bool(self.hover_toolbar_var.get())
+        cfg["show_label"] = bool(self.label_var.get()) if hasattr(self, "label_var") else bool(cfg.get("show_label", False))
+        cfg["hover_show_label"] = bool(self.hover_label_var.get()) if hasattr(self, "hover_label_var") else bool(cfg.get("hover_show_label", False))
+        cfg["hover_toolbar"] = bool(self.hover_toolbar_var.get()) if hasattr(self, "hover_toolbar_var") else bool(cfg.get("hover_toolbar", True))
         cfg["auto_ratio"] = bool(self.auto_ratio_var.get())
         try:
             cfg["paused"] = (not bool(self.autoplay_var.get()))
@@ -4975,7 +6063,8 @@ class SettingsDialog(tk.Toplevel):
             raise ValueError("GitHub 更新仓库格式应为「用户名/仓库名」，例如 Fiy414/xuanzhu。")
         cfg["update_repo"] = repo_norm or UPDATE_REPO
         cfg["locked"] = bool(self.locked_var.get())
-        cfg["toolbar_actions"] = [k for k in TOOLBAR_ACTION_KEYS if bool(self.action_vars[k].get())]
+        cfg["toolbar_actions"] = ([k for k in TOOLBAR_ACTION_KEYS if bool(self.action_vars[k].get())] if hasattr(self, "action_vars") else list(cfg.get("toolbar_actions", DEFAULT_ACTIONS)))
+        cfg["toolbar_order"] = normalize_toolbar_order(getattr(self, "toolbar_order", cfg.get("toolbar_order")))
         cfg["autostart"] = bool(self.autostart_var.get())
         try:
             cfg["skin"] = self.skin_var.get() if self.skin_var.get() in ("auto", "day", "night") else "auto"
@@ -4983,23 +6072,49 @@ class SettingsDialog(tk.Toplevel):
             cfg["skin"] = cfg.get("skin", "auto")
         try:
             cfg["charm_enabled"] = bool(self.charm_var.get())
+            cfg["lot_enabled"] = bool(self.lot_var.get()) if hasattr(self, "lot_var") else bool(cfg.get("lot_enabled", True))
+            cfg["lot_style"] = normalize_lot_style(self.lot_style_var.get()) if hasattr(self, "lot_style_var") else normalize_lot_style(cfg.get("lot_style"))
+            if hasattr(self, "lot_deck_vars"):
+                cfg["lot_decks"] = normalize_lot_decks([k for k in LOT_DECK_KEYS if bool(self.lot_deck_vars[k].get())])
+            else:
+                cfg["lot_decks"] = normalize_lot_decks(cfg.get("lot_decks"))
+            if hasattr(self, "lot_daily_limit_var"):
+                try:
+                    cfg["lot_daily_limit"] = max(1, min(10, int(self.lot_daily_limit_var.get())))
+                except Exception:
+                    cfg["lot_daily_limit"] = int(cfg.get("lot_daily_limit", 3) or 3)
+            else:
+                cfg["lot_daily_limit"] = int(cfg.get("lot_daily_limit", 3) or 3)
             cfg["charm_attached_show"] = bool(self.charm_attached_var.get())
+            if hasattr(self, "charm_daily_limit_var"):
+                try:
+                    cfg["charm_daily_limit"] = max(1, min(10, int(self.charm_daily_limit_var.get())))
+                except Exception:
+                    cfg["charm_daily_limit"] = int(cfg.get("charm_daily_limit", 3) or 3)
+            else:
+                cfg["charm_daily_limit"] = int(cfg.get("charm_daily_limit", 3) or 3)
             cfg["charm_fade_start_h"], cfg["charm_fade_total_h"] = self._charm_fade_values()
         except Exception:
             cfg["charm_enabled"] = bool(cfg.get("charm_enabled", True))
+            cfg["lot_enabled"] = bool(cfg.get("lot_enabled", True))
+            cfg["lot_style"] = normalize_lot_style(cfg.get("lot_style"))
+            cfg["lot_decks"] = normalize_lot_decks(cfg.get("lot_decks"))
+            cfg["lot_daily_limit"] = int(cfg.get("lot_daily_limit", 3) or 3)
             cfg["charm_attached_show"] = bool(cfg.get("charm_attached_show", True))
+            cfg["charm_daily_limit"] = int(cfg.get("charm_daily_limit", 3) or 3)
             cfg["charm_fade_start_h"] = cfg.get("charm_fade_start_h", 4.0)
             cfg["charm_fade_total_h"] = cfg.get("charm_fade_total_h", 12.0)
-        cfg["preset_sources"] = {k: bool(v.get()) for k, v in self.preset_vars.items()}
+        cfg["preset_sources"] = ({k: bool(v.get()) for k, v in self.preset_vars.items()} if hasattr(self, "preset_vars") else dict(cfg.get("preset_sources", {})))
         cfg["folder_sources"] = [{"path": f["path"], "enabled": bool(f.get("enabled", True))} for f in self.folders]
         cfg["custom_sources"] = [dict(c) for c in self.customs]
         raw_sc = {}
-        for act, var in self.shortcut_vars.items():
+        for act, var in getattr(self, "shortcut_vars", {}).items():
             v = var.get()
             raw_sc[act] = "" if v == SHORTCUT_KEY_NONE else v
         cfg["shortcuts"] = normalize_shortcuts(raw_sc)
         # 当前图源
-        self._on_source_combo()
+        if hasattr(self, "cb_source"):
+            self._on_source_combo()
         valid_keys = [k for k, _ in list_sources(self._work_cfg())]
         cfg["active_source"] = self._active_source_key if self._active_source_key in valid_keys else "all"
         return cfg
@@ -5010,6 +6125,130 @@ class SettingsDialog(tk.Toplevel):
             val = max(0.15, min(1.0, float(self.slot_fx_opacity_var.get())))
             self._slot_op_label.config(text=f"{int(round(val * 100))}%")
             self._schedule_preview()
+        except Exception:
+            pass
+
+    def _slot_tip_hide(self):
+        try:
+            if getattr(self, "_slot_tip_job", None):
+                try:
+                    self.after_cancel(self._slot_tip_job)
+                except Exception:
+                    pass
+            self._slot_tip_job = None
+            win = getattr(self, "_slot_tip_win", None)
+            if win is not None and win.winfo_exists():
+                win.withdraw()
+        except Exception:
+            pass
+
+    def _slot_hover_leave(self):
+        try:
+            if getattr(self, "_slot_tip_job", None):
+                try:
+                    self.after_cancel(self._slot_tip_job)
+                except Exception:
+                    pass
+            self._slot_tip_job = self.after(140, self._slot_tip_hide)
+        except Exception:
+            self._slot_tip_hide()
+
+    def _slot_hover_enter(self, i):
+        """鼠标停在自定义图片某一行时，浮出当前所选图片的缩略图（未选图时给出提示）。"""
+        try:
+            if getattr(self, "_slot_tip_job", None):
+                try:
+                    self.after_cancel(self._slot_tip_job)
+                except Exception:
+                    pass
+                self._slot_tip_job = None
+            if getattr(self, "_closing", False):
+                return
+            try:
+                sv = self.slot_vars[i]
+                path = sv["path"].get().strip()
+                nm = sv["name"].get().strip() or f"图片{i+1}"
+            except Exception:
+                return
+            win = getattr(self, "_slot_tip_win", None)
+            if win is None or not win.winfo_exists():
+                win = tk.Toplevel(self)
+                win.overrideredirect(True)
+                try:
+                    win.attributes("-topmost", True)
+                except Exception:
+                    pass
+                win.configure(bg="#fbf6ee", highlightthickness=1, highlightbackground="#c9b99a")
+                self._slot_tip_win = win
+                self._slot_tip_img_lbl = tk.Label(win, bg="#1f1b18", bd=0)
+                self._slot_tip_img_lbl.pack(padx=8, pady=(8, 4))
+                self._slot_tip_txt = tk.Label(win, bg="#fbf6ee", fg="#3d2b20",
+                                              font=("Microsoft YaHei UI", 9), justify="left",
+                                              anchor="w", wraplength=252)
+                self._slot_tip_txt.pack(fill="x", padx=10, pady=(0, 8))
+            # 取缩略图（按路径 + 修改时间缓存）
+            ph = None
+            txt = ""
+            if path and os.path.isfile(path):
+                try:
+                    mt = os.path.getmtime(path)
+                except Exception:
+                    mt = 0
+                ck = (path, mt)
+                cache = getattr(self, "_slot_tip_cache", None)
+                if cache is None:
+                    cache = {}
+                    self._slot_tip_cache = cache
+                ph = cache.get(ck)
+                if ph is None:
+                    try:
+                        with Image.open(path) as im:
+                            im.load()
+                            th = to_rgb(im)
+                            th.thumbnail((250, 250), Image.LANCZOS)
+                            ph = ImageTk.PhotoImage(th)
+                        cache[ck] = ph
+                        if len(cache) > 30:
+                            for k in list(cache.keys())[:10]:
+                                cache.pop(k, None)
+                    except Exception:
+                        ph = None
+                txt = f"{nm}\n{os.path.basename(path)}"
+                if ph is None:
+                    txt = f"{nm}\n（图片读取失败或格式不支持）"
+            elif path:
+                txt = f"{nm}\n（路径不存在，请重新选择图片）"
+            else:
+                txt = f"{nm}\n（还未选择图片）"
+            try:
+                if ph is not None:
+                    self._slot_tip_img_lbl.configure(image=ph)
+                    self._slot_tip_img_lbl.pack(padx=8, pady=(8, 4))
+                else:
+                    self._slot_tip_img_lbl.configure(image="")
+                    self._slot_tip_img_lbl.pack_forget()
+                self._slot_tip_txt.configure(text=txt)
+            except Exception:
+                return
+            try:
+                px, py = self.winfo_pointerxy()
+                sw = self.winfo_screenwidth(); sh = self.winfo_screenheight()
+                win.update_idletasks()
+                tw = max(120, win.winfo_reqwidth()); th = max(44, win.winfo_reqheight())
+                x = px + 18
+                if x + tw > sw - 10:
+                    x = max(10, px - tw - 18)
+                y = py + 16
+                if y + th > sh - 10:
+                    y = max(10, py - th - 16)
+                win.geometry(f"+{int(x)}+{int(y)}")
+                win.deiconify()
+                try:
+                    win.lift()
+                except Exception:
+                    pass
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -5450,6 +6689,30 @@ class SettingsDialog(tk.Toplevel):
         except Exception:
             return False
 
+    def _repo_link_text(self):
+        try:
+            raw = self.update_repo_var.get().strip() if hasattr(self, "update_repo_var") else ""
+        except Exception:
+            raw = ""
+        repo = normalize_update_repo(raw) or UPDATE_REPO
+        return f"开源仓库：https://github.com/{repo}   （点击打开）"
+
+    def _refresh_repo_link(self):
+        try:
+            if hasattr(self, "repo_link_var"):
+                self.repo_link_var.set(self._repo_link_text())
+        except Exception:
+            pass
+
+    def _open_repo_link(self):
+        try:
+            raw = self.update_repo_var.get().strip() if hasattr(self, "update_repo_var") else ""
+            repo = normalize_update_repo(raw) or UPDATE_REPO
+            import webbrowser
+            webbrowser.open(f"https://github.com/{repo}")
+        except Exception:
+            pass
+
     def _check_update(self):
         if getattr(self, "_update_checking", False) or getattr(self, "_update_downloading", False):
             return
@@ -5643,6 +6906,11 @@ class SettingsDialog(tk.Toplevel):
                 "无法准备替换程序：" + short_err(e) + "\n\n请稍后重试，或到 GitHub Releases 手动下载。", parent=self)
 
     def _reset(self):
+        try:
+            if getattr(self, "_shortcut_capture_act", None):
+                self._shortcut_cancel_capture()
+        except Exception:
+            pass
         d = DEFAULT_CONFIG
         self.interval_var.set(str(d["interval"]))
         self.width_var.set(str(d["width"]))
@@ -5659,6 +6927,8 @@ class SettingsDialog(tk.Toplevel):
         except Exception:
             pass
         self.click_var.set(bool(d["click_to_wallpaper"]))
+        if hasattr(self, "taskbar_click_var"):
+            self.taskbar_click_var.set(bool(d.get("taskbar_click_popup", True)))
         self.topmost_var.set(d["topmost"])
         self.glow_var.set(bool(d["frame_glow"]))
         self.theme_fx_var.set(bool(d.get("theme_fx", True)))
@@ -5703,6 +6973,39 @@ class SettingsDialog(tk.Toplevel):
         try:
             self.skin_var.set(d.get("skin", "auto"))
             self.charm_var.set(bool(d.get("charm_enabled", True)))
+            if hasattr(self, "lot_var"):
+                self.lot_var.set(bool(d.get("lot_enabled", True)))
+            if hasattr(self, "lot_style_var"):
+                self.lot_style_var.set(normalize_lot_style(d.get("lot_style")))
+            if hasattr(self, "lot_deck_vars"):
+                _dset = set(normalize_lot_decks(d.get("lot_decks")))
+                for k, var in self.lot_deck_vars.items():
+                    var.set(k in _dset)
+            if hasattr(self, "lot_daily_limit_var"):
+                self.lot_daily_limit_var.set(str(max(1, min(10, int(d.get("lot_daily_limit", 3) or 3)))))
+            if hasattr(self, "charm_daily_limit_var"):
+                self.charm_daily_limit_var.set(str(max(1, min(10, int(d.get("charm_daily_limit", 3) or 3)))))
+            try:
+                _isc_r = max(0.60, min(1.60, float(d.get("incense_scale", 1.0))))
+                _iof_r = max(-30.0, min(30.0, float(d.get("incense_offset_pct", 0.0))))
+                if hasattr(self, "incense_scale_var"):
+                    self.incense_scale_var.set(_isc_r)
+                    self.incense_offset_var.set(_iof_r)
+                    self._on_incense_layout(schedule=False)
+                    self._incense_scale_lbl.config(text=f"{int(round(_isc_r * 100))}%")
+                    self._incense_offset_lbl.config(text=self._incense_offset_text(_iof_r))
+                _bs_on_r = bool(d.get("border_smoke_enabled", True))
+                _bsd_r = max(0.0, min(2.0, float(d.get("border_smoke_density", 0.75))))
+                if hasattr(self, "border_smoke_var"):
+                    self.border_smoke_var.set(_bs_on_r)
+                    self.border_smoke_density_var.set(_bsd_r)
+                    self._border_smoke_lbl.config(text=f"{int(round(_bsd_r * 100))}%")
+                    self.cfg["border_smoke_enabled"] = _bs_on_r
+                    self.cfg["border_smoke_density"] = round(_bsd_r, 2)
+                    self.app.cfg["border_smoke_enabled"] = _bs_on_r
+                    self.app.cfg["border_smoke_density"] = round(_bsd_r, 2)
+            except Exception:
+                pass
             self.charm_attached_var.set(bool(d.get("charm_attached_show", True)))
             try:
                 self.charm_fade_start_var.set(str(int(round(float(d.get("charm_fade_start_h", 4.0))))))
@@ -5710,11 +7013,31 @@ class SettingsDialog(tk.Toplevel):
             except Exception:
                 pass
             self.cfg["charm_enabled"] = bool(self.charm_var.get())
+            self.cfg["lot_enabled"] = bool(self.lot_var.get()) if hasattr(self, "lot_var") else bool(d.get("lot_enabled", True))
+            self.cfg["lot_style"] = normalize_lot_style(self.lot_style_var.get()) if hasattr(self, "lot_style_var") else normalize_lot_style(d.get("lot_style"))
+            self.cfg["lot_decks"] = normalize_lot_decks([k for k in LOT_DECK_KEYS if bool(self.lot_deck_vars[k].get())]) if hasattr(self, "lot_deck_vars") else normalize_lot_decks(d.get("lot_decks"))
+            self.cfg["lot_daily_limit"] = int(self.lot_daily_limit_var.get()) if hasattr(self, "lot_daily_limit_var") else int(d.get("lot_daily_limit", 3) or 3)
+            self.cfg["charm_daily_limit"] = int(self.charm_daily_limit_var.get()) if hasattr(self, "charm_daily_limit_var") else int(d.get("charm_daily_limit", 3) or 3)
+            try:
+                self.cfg["incense_scale"] = round(float(self.incense_scale_var.get()), 2)
+                self.cfg["incense_offset_pct"] = round(float(self.incense_offset_var.get()), 1)
+            except Exception:
+                pass
             self.cfg["charm_attached_show"] = bool(self.charm_attached_var.get())
             start_h_r, total_h_r = self._charm_fade_values()
             self.cfg["charm_fade_start_h"] = start_h_r
             self.cfg["charm_fade_total_h"] = total_h_r
             self.app.cfg["charm_enabled"] = bool(self.charm_var.get())
+            self.app.cfg["lot_enabled"] = bool(self.lot_var.get()) if hasattr(self, "lot_var") else bool(d.get("lot_enabled", True))
+            self.app.cfg["lot_style"] = normalize_lot_style(self.lot_style_var.get()) if hasattr(self, "lot_style_var") else normalize_lot_style(d.get("lot_style"))
+            self.app.cfg["lot_decks"] = normalize_lot_decks([k for k in LOT_DECK_KEYS if bool(self.lot_deck_vars[k].get())]) if hasattr(self, "lot_deck_vars") else normalize_lot_decks(d.get("lot_decks"))
+            self.app.cfg["lot_daily_limit"] = int(self.lot_daily_limit_var.get()) if hasattr(self, "lot_daily_limit_var") else int(d.get("lot_daily_limit", 3) or 3)
+            self.app.cfg["charm_daily_limit"] = int(self.charm_daily_limit_var.get()) if hasattr(self, "charm_daily_limit_var") else int(d.get("charm_daily_limit", 3) or 3)
+            try:
+                self.app.cfg["incense_scale"] = round(float(self.incense_scale_var.get()), 2)
+                self.app.cfg["incense_offset_pct"] = round(float(self.incense_offset_var.get()), 1)
+            except Exception:
+                pass
             self.app.cfg["charm_attached_show"] = bool(self.charm_attached_var.get())
             self.app.cfg["charm_fade_start_h"] = start_h_r
             self.app.cfg["charm_fade_total_h"] = total_h_r
@@ -5725,10 +7048,12 @@ class SettingsDialog(tk.Toplevel):
             pass
         for k, var in self.action_vars.items():
             var.set(k in DEFAULT_ACTIONS)
+        self.toolbar_order = list(TOOLBAR_ACTION_KEYS)
+        self._refresh_toolbar_order()
         for k, var in self.preset_vars.items():
             var.set(bool(d["preset_sources"].get(k, False)))
         for act, var in self.shortcut_vars.items():
-            var.set(DEFAULT_SHORTCUTS.get(act) or SHORTCUT_KEY_NONE)
+            var.set(shortcut_canonical(DEFAULT_SHORTCUTS.get(act)) or SHORTCUT_KEY_NONE)
         self.folders = []
         self.customs = []
         self._active_source_key = "all"
@@ -5756,12 +7081,18 @@ class SettingsDialog(tk.Toplevel):
             except Exception:
                 pass
 
-    def _save(self):
+    def _prepare_cfg(self):
+        """校验并收集设置；返回 cfg 或 None。"""
+        try:
+            if getattr(self, "_shortcut_capture_act", None):
+                self._shortcut_cancel_capture()
+        except Exception:
+            pass
         try:
             cfg = self._collect_cfg(strict=True)
         except ValueError as e:
             messagebox.showwarning("参数有误", str(e), parent=self)
-            return
+            return None
         # 快捷键重复提示
         raw_sc = {}
         for act, var in self.shortcut_vars.items():
@@ -5773,18 +7104,69 @@ class SettingsDialog(tk.Toplevel):
         if dropped:
             messagebox.showinfo("快捷键有重复", "这些动作的按键和前面的动作重复，已自动留空：\n" + "、".join(dropped),
                                 parent=self)
-        # 没改任何设置直接点保存：同样不重建画廊、不打断当前画面
+        return cfg
+
+    def _save_keep_open(self):
+        """保存：写入并应用当前设置，但设置面板保持打开，方便继续调整。"""
         try:
-            unchanged = (cfg == self.orig_cfg)
-        except Exception:
-            unchanged = False
-        desired_paused = bool(cfg.get("paused", self._orig_paused))
-        paused = desired_paused
-        pinned = self._orig_pinned
-        self._closing = True
-        self.destroy()
-        if not unchanged:
-            self.app.apply_config(cfg, restore_paused=desired_paused, restore_pinned=pinned)
+            cfg = self._prepare_cfg()
+            if cfg is None:
+                return
+            try:
+                unchanged = (cfg == self.orig_cfg)
+            except Exception:
+                unchanged = False
+            desired_paused = bool(cfg.get("paused", self._orig_paused))
+            pinned = self._orig_pinned
+            if not unchanged:
+                self.app.apply_config(copy.deepcopy(cfg), restore_paused=desired_paused, restore_pinned=pinned)
+            # 更新“已保存”基线：之后取消只还原到这次保存，而不是打开设置时
+            self.cfg = copy.deepcopy(cfg)
+            self.orig_cfg = copy.deepcopy(cfg)
+            self._orig_paused = desired_paused
+            self._orig_pinned = pinned
+            self._closing = False
+            try:
+                self._bottom_hint.configure(text="已保存 · 可继续调整；点「应用」保存并关闭")
+            except Exception:
+                pass
+            try:
+                self.lift()
+                self._regrab_modal()
+            except Exception:
+                pass
+        except Exception as e:
+            try:
+                messagebox.showerror("保存失败", short_err(e), parent=self)
+            except Exception:
+                pass
+
+    def _apply(self):
+        """应用：保存设置并关闭设置面板。"""
+        try:
+            cfg = self._prepare_cfg()
+            if cfg is None:
+                return
+            # 没改任何设置直接点应用：同样不重建画廊、不打断当前画面
+            try:
+                unchanged = (cfg == self.orig_cfg)
+            except Exception:
+                unchanged = False
+            desired_paused = bool(cfg.get("paused", self._orig_paused))
+            pinned = self._orig_pinned
+            self._closing = True
+            self.destroy()
+            if not unchanged:
+                self.app.apply_config(cfg, restore_paused=desired_paused, restore_pinned=pinned)
+        except Exception as e:
+            try:
+                messagebox.showerror("应用失败", short_err(e), parent=self)
+            except Exception:
+                pass
+
+    def _save(self):
+        # 兼容旧调用：保存并关闭
+        self._apply()
 
 
 SHORTCUT_NAMES = dict(SHORTCUT_ACTIONS)
@@ -5806,6 +7188,11 @@ GUANYU_ANIM_FILES = {
     "shenwei": "anim_10_shenwei.png",
 }
 GUANYU_ANIM_FRAMES = 27
+
+# 关公01《金龙破云》改用完整 121 帧外扩补画抠像动画（绿幕透明单帧，按需逐帧载入，避免整张长图集占内存）
+GUANYU_ANIM_DIRS = {"jinlong": "anim01_frames"}
+# 每套可单独定制 (连续动作秒, 定格结束秒, 总时长秒)；其余仍用类默认 1.45 / 1.72 / 2.15
+GUANYU_ANIM_TIMING = {"jinlong": (5.04, 5.84, 6.34)}
 
 # 4 款关公大屏特效的风格配置：配色 / 射线 / 冲击波 / 闪电 / 粒子 / 刀光弧线，全部由对应那张关公图驱动
 SHOWCASE_STYLES = {
@@ -5988,6 +7375,275 @@ SHOWCASE_STYLES = {
 }
 
 
+# ---------------------------------------------------------------- 逐像素透明分层窗口（羽化轮廓用）
+class _WIN_BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [("biSize", ctypes.c_uint32), ("biWidth", ctypes.c_int32), ("biHeight", ctypes.c_int32),
+                ("biPlanes", ctypes.c_uint16), ("biBitCount", ctypes.c_uint16), ("biCompression", ctypes.c_uint32),
+                ("biSizeImage", ctypes.c_uint32), ("biXPelsPerMeter", ctypes.c_int32), ("biYPelsPerMeter", ctypes.c_int32),
+                ("biClrUsed", ctypes.c_uint32), ("biClrImportant", ctypes.c_uint32)]
+
+
+class _WIN_BITMAPINFO(ctypes.Structure):
+    _fields_ = [("bmiHeader", _WIN_BITMAPINFOHEADER), ("bmiColors", ctypes.c_uint32 * 3)]
+
+
+class _WIN_BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [("BlendOp", ctypes.c_ubyte), ("BlendFlags", ctypes.c_ubyte),
+                ("SourceConstantAlpha", ctypes.c_ubyte), ("AlphaFormat", ctypes.c_ubyte)]
+
+
+class _WIN_POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_int32), ("y", ctypes.c_int32)]
+
+
+class _WIN_SIZE(ctypes.Structure):
+    _fields_ = [("cx", ctypes.c_int32), ("cy", ctypes.c_int32)]
+
+
+class _LayeredActorWindow:
+    """真正逐像素 alpha 的原生分层窗口（UpdateLayeredWindow）。
+    Tk 的 -transparentcolor 只有「全透明 / 全不透明」两档，会把柔边羽化切成硬边；
+    这里直接把预乘 alpha 的 BGRA 帧交给 Windows 合成，轮廓才能从透明渐渐过渡到实。"""
+
+    WS_EX_LAYERED = 0x00080000
+    WS_EX_TOPMOST = 0x00000008
+    WS_EX_TRANSPARENT = 0x00000020
+    WS_EX_TOOLWINDOW = 0x00000080
+    WS_EX_NOACTIVATE = 0x08000000
+    WS_POPUP = 0x80000000
+    SW_SHOWNOACTIVATE = 4
+    HWND_TOPMOST = ctypes.c_void_p(-1)
+    SWP_NOACTIVATE = 0x0010
+    SWP_NOMOVE = 0x0002
+    SWP_NOSIZE = 0x0001
+    ULW_ALPHA = 0x00000002
+    AC_SRC_OVER = 0x00
+    AC_SRC_ALPHA = 0x01
+
+    def __init__(self, x, y, w, h):
+        self.w, self.h = int(w), int(h)
+        self.nbytes = self.w * self.h * 4
+        self.hwnd = None
+        self.memdc = None
+        self.hbmp = None
+        self.bits = None
+        self._shown = False
+        self._pos = (int(x), int(y))
+        self._opacity = 0.0
+        self._has_frame = False
+        self._u = ctypes.windll.user32
+        self._g = ctypes.windll.gdi32
+        self._bind()
+        ex = (self.WS_EX_LAYERED | self.WS_EX_TOPMOST | self.WS_EX_TRANSPARENT
+              | self.WS_EX_TOOLWINDOW | self.WS_EX_NOACTIVATE)
+        hwnd = self._u.CreateWindowExW(ex, "STATIC", "xuanzhu_actor", self.WS_POPUP,
+                                        self._pos[0], self._pos[1], self.w, self.h,
+                                        None, None, None, None)
+        if not hwnd:
+            raise OSError("CreateWindowExW failed")
+        self.hwnd = hwnd
+        self.memdc = self._g.CreateCompatibleDC(None)
+        if not self.memdc:
+            self.close()
+            raise OSError("CreateCompatibleDC failed")
+        bmi = _WIN_BITMAPINFO()
+        hdr = bmi.bmiHeader
+        hdr.biSize = ctypes.sizeof(_WIN_BITMAPINFOHEADER)
+        hdr.biWidth = self.w
+        hdr.biHeight = -self.h          # top-down，与图片行序一致
+        hdr.biPlanes = 1
+        hdr.biBitCount = 32
+        hdr.biCompression = 0           # BI_RGB
+        hdr.biSizeImage = self.nbytes
+        ptr = ctypes.c_void_p()
+        self.hbmp = self._g.CreateDIBSection(self.memdc, ctypes.byref(bmi), 0, ctypes.byref(ptr), None, 0)
+        if not self.hbmp or not ptr:
+            self.close()
+            raise OSError("CreateDIBSection failed")
+        self.bits = ctypes.c_void_p(ptr.value)
+        self._old = self._g.SelectObject(self.memdc, self.hbmp)
+
+    def _bind(self):
+        u, g = self._u, self._g
+        u.CreateWindowExW.argtypes = [ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32,
+                                      ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                      ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        u.CreateWindowExW.restype = ctypes.c_void_p
+        u.UpdateLayeredWindow.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(_WIN_POINT),
+                                          ctypes.POINTER(_WIN_SIZE), ctypes.c_void_p, ctypes.POINTER(_WIN_POINT),
+                                          ctypes.c_uint32, ctypes.POINTER(_WIN_BLENDFUNCTION), ctypes.c_uint32]
+        u.UpdateLayeredWindow.restype = ctypes.c_int
+        u.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        u.ShowWindow.restype = ctypes.c_int
+        u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                   ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        u.SetWindowPos.restype = ctypes.c_int
+        u.DestroyWindow.argtypes = [ctypes.c_void_p]
+        u.DestroyWindow.restype = ctypes.c_int
+        g.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+        g.CreateCompatibleDC.restype = ctypes.c_void_p
+        g.CreateDIBSection.argtypes = [ctypes.c_void_p, ctypes.POINTER(_WIN_BITMAPINFO), ctypes.c_uint,
+                                       ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.c_uint]
+        g.CreateDIBSection.restype = ctypes.c_void_p
+        g.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        g.SelectObject.restype = ctypes.c_void_p
+        g.DeleteObject.argtypes = [ctypes.c_void_p]
+        g.DeleteObject.restype = ctypes.c_int
+        g.DeleteDC.argtypes = [ctypes.c_void_p]
+        g.DeleteDC.restype = ctypes.c_int
+
+    def update(self, data=None, x=None, y=None, opacity=None, show=True):
+        """data 为预乘 alpha 的 BGRA 字节（长度 w*h*4）；opacity 0~1 走 SourceConstantAlpha。"""
+        if x is not None or y is not None:
+            self._pos = (int(self._pos[0] if x is None else x), int(self._pos[1] if y is None else y))
+        if opacity is not None:
+            self._opacity = max(0.0, min(1.0, float(opacity)))
+        if data is not None:
+            if len(data) < self.nbytes:
+                raise ValueError("frame data too short")
+            ctypes.memmove(self.bits, data, self.nbytes)
+            self._has_frame = True
+        if not self._has_frame or not self.hwnd:
+            return False
+        alpha_byte = max(0, min(255, int(round(self._opacity * 255.0))))
+        blend = _WIN_BLENDFUNCTION(self.AC_SRC_OVER, 0, alpha_byte, self.AC_SRC_ALPHA)
+        dst = _WIN_POINT(self._pos[0], self._pos[1])
+        size = _WIN_SIZE(self.w, self.h)
+        src = _WIN_POINT(0, 0)
+        ok = self._u.UpdateLayeredWindow(self.hwnd, None, ctypes.byref(dst), ctypes.byref(size),
+                                         self.memdc, ctypes.byref(src), 0, ctypes.byref(blend), self.ULW_ALPHA)
+        if show and not self._shown:
+            self._u.ShowWindow(self.hwnd, self.SW_SHOWNOACTIVATE)
+            self._u.SetWindowPos(self.hwnd, self.HWND_TOPMOST, 0, 0, 0, 0,
+                                 self.SWP_NOACTIVATE | self.SWP_NOMOVE | self.SWP_NOSIZE)
+            self._shown = True
+        return bool(ok)
+
+    def lift_topmost(self):
+        try:
+            if self.hwnd:
+                self._u.SetWindowPos(self.hwnd, self.HWND_TOPMOST, 0, 0, 0, 0,
+                                     self.SWP_NOACTIVATE | self.SWP_NOMOVE | self.SWP_NOSIZE)
+        except Exception:
+            pass
+
+    def close(self):
+        try:
+            if self.hwnd:
+                self._u.DestroyWindow(self.hwnd)
+        except Exception:
+            pass
+        self.hwnd = None
+        try:
+            if self.memdc and getattr(self, "_old", None):
+                self._g.SelectObject(self.memdc, self._old)
+        except Exception:
+            pass
+        try:
+            if self.hbmp:
+                self._g.DeleteObject(self.hbmp)
+        except Exception:
+            pass
+        try:
+            if self.memdc:
+                self._g.DeleteDC(self.memdc)
+        except Exception:
+            pass
+        self.memdc = self.hbmp = self.bits = None
+
+
+class _AnimFrameStream:
+    """后台按顺序解码预乘 BGRA 的 WebP 帧，最多领先主线程数帧；主线程只做 2.6MB 内存拷贝，不卡帧率。"""
+
+    def __init__(self, paths, max_ahead=8):
+        self.paths = list(paths)
+        self.max_ahead = max(1, int(max_ahead))
+        self.cv = threading.Condition()
+        self.frames = {}
+        self.next_idx = 0
+        self.min_wanted = 0
+        self.consumed = -1
+        self.stop_flag = False
+        self.error = None
+        self.thread = threading.Thread(target=self._run, name="xuanzhu-anim-frames", daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while True:
+            with self.cv:
+                while True:
+                    if self.stop_flag:
+                        return
+                    if self.next_idx >= len(self.paths):
+                        return
+                    if self.next_idx < self.min_wanted:
+                        self.next_idx = self.min_wanted
+                        continue
+                    if self.next_idx in self.frames:
+                        self.next_idx += 1
+                        continue
+                    if self.next_idx - self.consumed <= self.max_ahead:
+                        break
+                    self.cv.wait(0.15)
+                idx = self.next_idx
+            try:
+                # 逐帧 zlib 预压缩的「预乘 BGRA」原始像素：解压 20ms 且不占 GIL，后台可稳定跑在 24fps 前面
+                with open(self.paths[idx], "rb") as _fp:
+                    _raw = _fp.read()
+                try:
+                    data = zlib.decompress(_raw)
+                    if len(data) != 752 * 860 * 4:
+                        data = None
+                except Exception:
+                    data = None
+                if data is None:
+                    with Image.open(io.BytesIO(_raw)) as im:
+                        im.load()
+                        data = im.tobytes()
+            except Exception as e:
+                self.error = e
+                data = None
+            with self.cv:
+                if self.stop_flag:
+                    return
+                if data is not None and idx >= self.min_wanted:
+                    self.frames[idx] = data
+                self.next_idx = idx + 1
+                self.cv.notify_all()
+
+    def get(self, idx, timeout=0.35):
+        """取一帧预乘 BGRA 字节；超时未解码好返回 None（主线程保持上一帧，不阻塞动画时钟）。"""
+        idx = int(idx)
+        deadline = time.time() + float(timeout)
+        with self.cv:
+            if idx > self.min_wanted:
+                self.min_wanted = idx
+                # 丢弃已经跳过的旧帧，让后台直接追赶
+                for k in [k for k in self.frames if k < idx]:
+                    self.frames.pop(k, None)
+                self.consumed = max(self.consumed, idx - 1)
+                self.cv.notify_all()
+            while idx not in self.frames:
+                if self.stop_flag:
+                    return None
+                rem = deadline - time.time()
+                if rem <= 0:
+                    return None
+                self.cv.wait(min(0.05, rem))
+            data = self.frames.pop(idx, None)
+            for k in [k for k in self.frames if k < idx]:
+                self.frames.pop(k, None)
+            self.consumed = idx
+            self.cv.notify_all()
+            return data
+
+    def stop(self):
+        with self.cv:
+            self.stop_flag = True
+            self.frames.clear()
+            self.cv.notify_all()
+
+
 class ShowcaseOverlay:
     """全屏“霸气弹出”换图特效（只在鼠标右键手动换图 / 设置试放时触发；自动轮播到关公不会触发）。
        透明浮层：不改桌面、不压暗别的地方，只把对应那张关公的透明抠像 + 专属礼物特效浮在桌面上。
@@ -6006,6 +7662,11 @@ class ShowcaseOverlay:
         self.theme = theme
         self.style_key = style if style in SHOWCASE_STYLES else "classic"
         self.st = SHOWCASE_STYLES[self.style_key]
+        _tm = GUANYU_ANIM_TIMING.get(self.style_key)
+        if _tm:
+            self.ACTION_DUR, self.HOLD_END, self.TOTAL = _tm
+        self.slash_t0 = 1.30 if self.style_key == "jinlong" else 0.10
+        self.slash_dur = 0.95 if self.style_key == "jinlong" else 0.80
         self.closed = False
         try:
             self.opacity = max(0.15, min(1.0, float(opacity)))
@@ -6053,9 +7714,19 @@ class ShowcaseOverlay:
         self.actor_canvas = None
         self.actor_win = None
         self.actor_item = None
+        self.layered_actor = None       # 01《金龙破云》逐像素透明分层窗口
+        self._frame_stream = None
+        self._layered_fw = 0
+        self._layered_fh = 0
+        self._last_win_alpha = None
+        self._last_actor_alpha = None
         self._anim_photo = None
         self.anim_fh = 0
+        self._frame_paths = []
+        self._anim_idx = -1
+        self._anim_frames_count = 0
         self._actor_pos = None
+        self._tick_ms = 8 if self.style_key == "jinlong" else 30
         self._rings = []
         self._ember_items = []
         self._last_bolt = -9.0
@@ -6086,6 +7757,12 @@ class ShowcaseOverlay:
                 try:
                     self.actor_win.attributes("-topmost", True)
                     self.actor_win.lift(self.win)
+                except Exception:
+                    pass
+            if self.layered_actor is not None:
+                try:
+                    self.layered_actor.update(opacity=0.0, show=True)
+                    self.layered_actor.lift_topmost()
                 except Exception:
                     pass
         except Exception:
@@ -6229,7 +7906,8 @@ class ShowcaseOverlay:
         except Exception:
             return
         st = self.st
-        t0, dur = 0.10, 0.80
+        t0 = getattr(self, "slash_t0", 0.10)
+        dur = getattr(self, "slash_dur", 0.80)
         if t < t0 or t > t0 + dur:
             return
         p = (t - t0) / dur
@@ -6278,6 +7956,59 @@ class ShowcaseOverlay:
         d.rectangle([pad - 2, pad - 2, pad + cw + 2, pad + ch + 2], fill=(22, 15, 9))
         card.paste(im.convert("RGB"), (pad, pad))
         return card
+
+    def _apply_overlay_alpha(self, alpha):
+        """节流更新整层透明度；角色若是逐像素透明窗口，则走 SourceConstantAlpha 避免每秒几十次全屏重绘。"""
+        a = round(max(0.0, min(1.0, float(alpha))), 3)
+        if self._last_win_alpha is None or abs(a - self._last_win_alpha) >= 0.008:
+            self._last_win_alpha = a
+            try:
+                self.win.attributes("-alpha", a)
+            except Exception:
+                pass
+        if self.layered_actor is not None:
+            if self._last_actor_alpha is None or abs(a - self._last_actor_alpha) >= 0.012:
+                self._last_actor_alpha = a
+                try:
+                    self.layered_actor.update(opacity=a)
+                except Exception:
+                    pass
+        elif self.actor_win is not None:
+            if self._last_actor_alpha is None or abs(a - self._last_actor_alpha) >= 0.03:
+                self._last_actor_alpha = a
+                try:
+                    self.actor_win.attributes("-alpha", a)
+                except Exception:
+                    pass
+
+    def _make_layered_frame_actor(self, fw, fh):
+        """01《金龙破云》：原生逐像素 alpha 分层窗口 + 后台 WebP 帧流，轮廓柔边羽化真正生效且接近 24fps。"""
+        fw, fh = int(fw), int(fh)
+        cx, cy = self.center
+        x = int(self.MX + cx - fw // 2)
+        y = int(self.MY + cy - fh // 2)
+        self._layered_fw, self._layered_fh = fw, fh
+        self._frame_stream = _AnimFrameStream(self._frame_paths)
+        self.layered_actor = _LayeredActorWindow(x, y, fw, fh)
+        self._actor_pos = (x, y)
+        data = self._frame_stream.get(0, timeout=2.0)
+        if data is None:
+            try:
+                raw0 = open(self._frame_paths[0], "rb").read()
+                try:
+                    data = zlib.decompress(raw0)
+                except Exception:
+                    data = None
+                if data is None or len(data) != 752 * 860 * 4:
+                    with Image.open(io.BytesIO(raw0)) as _im0:
+                        _im0.load()
+                        data = _im0.tobytes()
+            except Exception:
+                data = None
+        if data is None:
+            raise RuntimeError("frame0 unavailable")
+        self.layered_actor.update(data=data, x=x, y=y, opacity=0.0, show=False)
+        self._anim_idx = 0
 
     def _make_actor_canvas(self, fw, fh):
         """角色放在独立的透明全屏窗口里（位于特效窗口下方），子 Canvas 裁剪竖向 PPM 图集显示单帧；
@@ -6331,6 +8062,26 @@ class ShowcaseOverlay:
             return Image.merge("RGBA", (r, g, b, a))
 
         use_cut = (self.theme == THEME_GUANYU and cutout_path and os.path.isfile(cutout_path))
+        # 01《金龙破云》：完整 121 帧外扩抠像逐帧动画（绿幕单帧按需载入，内存只保留当前 1 帧）
+        frame_paths = []
+        frames_dir = GUANYU_ANIM_DIRS.get(self.style_key) if use_cut else None
+        if frames_dir:
+            p0 = None
+            frame_ext = ""
+            for _ext in ("webp", "z"):
+                _p = asset_file(f"{frames_dir}/f000.{_ext}")
+                if _p and os.path.isfile(_p):
+                    p0, frame_ext = _p, _ext
+                    break
+            if p0 is not None:
+                d0 = p0.parent
+                i_f = 0
+                while True:
+                    pf = d0 / f"f{i_f:03d}.{frame_ext}"
+                    if not pf.is_file():
+                        break
+                    frame_paths.append(str(pf))
+                    i_f += 1
         anim_name = GUANYU_ANIM_FILES.get(self.style_key) if use_cut else None
         anim_path = asset_file(anim_name) if anim_name else None
         if anim_path and not os.path.isfile(anim_path):
@@ -6339,7 +8090,33 @@ class ShowcaseOverlay:
         if cache is None:
             cache = {}
             self.app._showcase_cache = cache
-        is_anim = bool(use_cut and anim_path)
+        is_frame_anim = bool(use_cut and frame_paths)
+        is_anim = bool(use_cut and anim_path and not is_frame_anim)
+        if is_frame_anim:
+            try:
+                fw, fh = 752, 860   # 预压缩原始 BGRA 帧固定尺寸
+                self._frame_paths = frame_paths
+                self._anim_frames_count = len(frame_paths)
+                self.frame_seq = [(i / 24.0, i) for i in range(len(frame_paths))]
+                self._make_layered_frame_actor(fw, fh)
+                frames = True
+            except Exception:
+                try:
+                    if self._frame_stream is not None:
+                        self._frame_stream.stop()
+                except Exception:
+                    pass
+                self._frame_stream = None
+                try:
+                    if self.layered_actor is not None:
+                        self.layered_actor.close()
+                except Exception:
+                    pass
+                self.layered_actor = None
+                self._frame_paths = []
+                self._anim_frames_count = 0
+                is_frame_anim = False
+                frames = None
         try:
             if is_anim:
                 key = ("anim_png_v5", self.style_key, os.path.normpath(str(anim_path)), os.path.getmtime(anim_path))
@@ -6349,17 +8126,19 @@ class ShowcaseOverlay:
                 key = ("card", os.path.normpath(image_path or ""), os.path.getmtime(image_path) if image_path else 0, W, H)
         except Exception:
             key = None
-        frames = cache.get(key) if key else None
+        frames = True if is_frame_anim else (cache.get(key) if key else None)
         if isinstance(frames, tuple) and len(frames) == 5 and frames[0] == "png":
             _tag, photo, fw, fh, frame_seq = frames
             self._anim_photo = photo
             self.anim_fh = fh
             self.frame_seq = frame_seq
+            self._anim_frames_count = len(frame_seq)
             self._keep.append(photo)
             self._make_actor_canvas(fw, fh)
             frames = True
         elif frames and isinstance(frames, tuple):
             self.char_frames, self.frame_seq = frames
+            self._anim_frames_count = len(self.frame_seq)
             self._keep.extend([p for p, _dx, _dy in self.char_frames[:1]])
         elif is_anim:
             # AI 逐帧动画：整张竖向 PPM 图集只读一次；子 Canvas 裁剪出单帧并上下移动，不预生成 16 张 PhotoImage
@@ -6373,12 +8152,13 @@ class ShowcaseOverlay:
                 photo = tk.PhotoImage(file=str(anim_path))
                 self._anim_photo = photo
                 self.anim_fh = fh
+                self._anim_frames_count = GUANYU_ANIM_FRAMES
                 self._keep.append(photo)
                 self.frame_seq = [(i / max(1, GUANYU_ANIM_FRAMES - 1) * self.ACTION_DUR, i) for i in range(GUANYU_ANIM_FRAMES)]
                 self._make_actor_canvas(fw, fh)
                 try:
                     cache[key] = ("png", photo, fw, fh, self.frame_seq)
-                    while len(cache) > 6:
+                    while len(cache) > 2:
                         cache.pop(next(iter(cache)))
                 except Exception:
                     pass
@@ -6421,7 +8201,7 @@ class ShowcaseOverlay:
             if key and not (isinstance(frames, tuple) and len(frames) == 5):
                 try:
                     cache[key] = (self.char_frames, self.frame_seq)
-                    while len(cache) > 6:
+                    while len(cache) > 2:
                         cache.pop(next(iter(cache)))
                 except Exception:
                     pass
@@ -6528,12 +8308,7 @@ class ShowcaseOverlay:
                 alpha = max(0.0, self.opacity * (1.0 - (t - self.HOLD_END) / (self.TOTAL - self.HOLD_END)))
             else:
                 alpha = 0.0
-            self.win.attributes("-alpha", alpha)
-            if getattr(self, "actor_win", None) is not None:
-                try:
-                    self.actor_win.attributes("-alpha", alpha)
-                except Exception:
-                    pass
+            self._apply_overlay_alpha(alpha)
         except Exception:
             pass
         try:
@@ -6549,13 +8324,14 @@ class ShowcaseOverlay:
             # 刀光（每张关公的起刀方向 / 轨迹 / 配色不同）
             self._draw_slash(t)
             # 主角 AI 逐帧动作：0.90 秒内完成 远奔 → 冲锋 → 挥刀 → 定格回壁纸原动作（最后一帧 = 原图抠像）
-            has_actor = (self.actor_canvas is not None) or (self.char_item is not None and self.char_frames)
+            has_actor = (self.layered_actor is not None) or (self.actor_canvas is not None) or (self.char_item is not None and self.char_frames)
             if has_actor:
                 idx = 0
                 for stt, fi in self.frame_seq:
                     if t >= stt:
                         idx = fi
-                idx = min(idx, GUANYU_ANIM_FRAMES - 1 if self.actor_canvas is not None else len(self.char_frames) - 1)
+                idx = min(idx, max(0, (self._anim_frames_count or GUANYU_ANIM_FRAMES) - 1)
+                          if (self.actor_canvas is not None or self.layered_actor is not None) else len(self.char_frames) - 1)
                 cx, cy = self.center
                 # 出刀阶段加极轻微冲击震动，0.90 秒后完全归零，保证定格与壁纸原图重合
                 if t < self.ACTION_DUR:
@@ -6564,9 +8340,40 @@ class ShowcaseOverlay:
                     sy = int(math.cos(t * 75.0) * 3.0 * k)
                 else:
                     sx = sy = 0
-                if self.actor_canvas is not None:
-                    # 单张 PPM 图集：移动 y 坐标 = 切到第 idx 帧；子 Canvas 尺寸只有单帧大小
-                    self.actor_canvas.coords(self.actor_item, 0, -idx * self.anim_fh)
+                if self.layered_actor is not None:
+                    pos = (self.MX + int(round(cx + sx)) - self._layered_fw // 2,
+                           self.MY + int(round(cy + sy)) - self._layered_fh // 2)
+                    op_now = self._last_actor_alpha if self._last_actor_alpha is not None else self.opacity
+                    if idx != self._anim_idx:
+                        data = self._frame_stream.get(idx, timeout=0.03) if self._frame_stream is not None else None
+                        if data is not None:
+                            try:
+                                if self.layered_actor.update(data=data, x=pos[0], y=pos[1], opacity=op_now):
+                                    self._actor_pos = pos
+                                    self._anim_idx = idx
+                            except Exception:
+                                pass
+                    elif pos != self._actor_pos:
+                        try:
+                            if self.layered_actor.update(x=pos[0], y=pos[1], opacity=op_now):
+                                self._actor_pos = pos
+                        except Exception:
+                            pass
+                elif self.actor_canvas is not None:
+                    if self._frame_paths:
+                        # 01《金龙破云》：逐帧按需载入绿幕透明 PNG，画面内只保留当前 1 帧，避免整张 121 帧长图集占内存
+                        if idx != self._anim_idx:
+                            try:
+                                ph = tk.PhotoImage(file=self._frame_paths[idx])
+                                self.actor_canvas.itemconfig(self.actor_item, image=ph)
+                                self._anim_photo = ph
+                                self._anim_idx = idx
+                            except Exception:
+                                pass
+                        self.actor_canvas.coords(self.actor_item, 0, 0)
+                    else:
+                        # 其余 9 款：单张 PPM 图集，移动 y 坐标 = 切到第 idx 帧；子 Canvas 尺寸只有单帧大小
+                        self.actor_canvas.coords(self.actor_item, 0, -idx * self.anim_fh)
                     pos = (cx + sx, cy + sy)
                     if pos != self._actor_pos:
                         self.actor_canvas.place_configure(x=pos[0], y=pos[1], anchor="center")
@@ -6633,7 +8440,7 @@ class ShowcaseOverlay:
             return
         if ft is None:
             try:
-                self.win.after(30, self._step)
+                self.win.after(self._tick_ms, self._step)
             except Exception:
                 pass
 
@@ -6641,6 +8448,18 @@ class ShowcaseOverlay:
         if self.closed:
             return
         self.closed = True
+        try:
+            if getattr(self, "_frame_stream", None) is not None:
+                self._frame_stream.stop()
+                self._frame_stream = None
+        except Exception:
+            pass
+        try:
+            if getattr(self, "layered_actor", None) is not None:
+                self.layered_actor.close()
+                self.layered_actor = None
+        except Exception:
+            pass
         try:
             aw = getattr(self, "actor_win", None)
             if aw is not None:
@@ -6675,7 +8494,7 @@ class ShowcaseOverlay:
 # 左侧挂一枚符形小挂件「贴符」：点一下随机跳出 3 张好运符（防小人 / 挡霉运 / 暴富 + 自拟吉语），
 # 点哪张哪张就飘到画框最下面贴住（最多同时 3 张）；贴好后每隔 3–5 秒随机一张像被风吹过一样轻摆。
 CHARM_POOL = [
-    "防小人", "挡霉运", "暴富",
+    "防小人", "挡霉运", "暴富", "保富贵",
     "保平安", "好运来", "事事顺利", "事事如意", "逢凶化吉",
     "贵人相助", "心想事成", "财源广进", "一帆风顺", "平安喜乐",
     "福星高照", "转运来", "去烦忧", "金玉满堂", "万事胜意",
@@ -6958,6 +8777,3768 @@ def render_charm(text, w, h, rot=0.0, bright=False):
         _CHARM_PIL_CACHE.clear()
     _CHARM_PIL_CACHE[key] = out
     return out
+
+
+# ---------------------------------------------------------------- 抽签（今日灵签挂件）
+# 左侧「抽签」挂件：点一下跳出签筒摇晃 2 秒多 → 出现 3 个签背 → 点一个翻面显示今日签文，
+# 其余两个消失；签面常显，点悬浮窗以外任意位置或点签旁的 × 关闭；下方「查看解释」打开独立小窗。
+LOT_TAB_TEXT = "抽签"
+LOT_TAB_W, LOT_TAB_H = 68, 122         # 左侧抽签挂件尺寸（朱漆签筒竖写「抽签」+ 上方竹签轻晃）
+LOT_TODAY_TAB_W, LOT_TODAY_TAB_H = 56, 108  # 抽签下方「今日事」竖排小挂件（红漆签牌吊坠，与抽签同套字体）
+LOT_TAB_GAP_V = 10                    # 抽签与许愿符之间的垂直间距
+LOT_TODAY_GAP_V = 8                   # 今日事与抽签之间的垂直间距（留出呼吸感）
+LOT_CARD_W, LOT_CARD_H = 88, 204       # 签面可视尺寸（V2.0 修长签牌，给字距留出呼吸感）
+LOT_CARD_PAD = 8                       # 签面图片透明边距，用来容纳阴影/光晕
+LOT_SHAKE_DURATION = 2.10             # 签筒摇晃时长（秒）
+LOT_SHAKE_FRAME_MS = 46
+LOT_FLIP_MS = 34
+LOT_STYLE_OPTIONS = [
+    ("three", "三签择一", "摇筒后三张签背，凭心意点选一张翻转"),
+    ("tube", "摇签筒", "摇筒后落出一支灵签，自动翻面定签"),
+    ("draw", "签筒直抽", "红漆签筒中八支竹签，点一支直接抽"),
+    ("shengjiao", "掷筊问签", "摇出签后点子点筊杯，圣筊定签"),
+]
+LOT_STYLE_KEYS = [k for k, _n, _d in LOT_STYLE_OPTIONS]
+LOT_DRAW_CATS = [
+    ("wealth", "财运"), ("career", "事业"), ("love", "感情"), ("health", "健康"),
+    ("study", "学业"), ("home", "家宅"), ("travel", "出行"), ("chance", "机遇"),
+]
+LOT_CAT_NAMES = {k: n for k, n in LOT_DRAW_CATS}
+LOT_DECK_OPTIONS = [
+    ("daomen", "道门灵签", "原创道家灵感 · 30签", "道"),
+    ("lvzu", "吕祖灵签", "吕洞宾 · 道观经典百签", "吕"),
+    ("guandi", "关帝灵签", "关圣帝君 · 传统百签", "关"),
+    ("huangdaxian", "黄大仙灵签", "黄大仙祠 · 传统百签", "黄"),
+    ("beidi", "玄天上帝灵签", "北帝真武 · 四十九签", "玄"),
+    ("mazu", "六十甲子签", "妈祖 · 甲子六十签", "甲"),
+    ("caishen", "财神灵签", "求财开业 · 六十签", "财"),
+    ("yudi", "玉帝灵签", "玉皇大帝 · 廿八宿签", "玉"),
+    ("bsdadi", "保生大帝灵签", "健康平安 · 六十六签", "保"),
+]
+LOT_DECK_KEYS = [k for k, _n, _s, _seal in LOT_DECK_OPTIONS]
+LOT_DECK_META = {k: {"id": k, "name": n, "sub": sub, "seal": seal} for k, n, sub, seal in LOT_DECK_OPTIONS}
+_LOT_DECKS_CACHE = None
+_LOT_PIL_CACHE = {}
+_LOT_FONT_CACHE = {}
+
+
+def normalize_lot_style(v):
+    s = str(v or "").strip().lower()
+    return s if s in LOT_STYLE_KEYS else "three"
+
+
+def normalize_lot_decks(v):
+    """把启用的签谱整理成去重列表；一个都没选时回退到道门灵签。"""
+    out = []
+    if isinstance(v, str):
+        v = [v]
+    if isinstance(v, (list, tuple)):
+        for it in v:
+            k = str(it or "").strip().lower()
+            if k in LOT_DECK_KEYS and k not in out:
+                out.append(k)
+    return out or ["daomen"]
+
+LOT_WEEKDAY_NAMES = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
+LOT_WEEK_FOCUS = [
+    "周一 · 起步规划：把这一周最想完成的一件事先写下来，再迈出第一步",
+    "周二 · 稳中求进：别急着求快，把手里的事做扎实，进展自然会出现",
+    "周三 · 沟通协作：今天多说一句、多问一声，容易得到意想不到的回应",
+    "周四 · 顺势推进：沿着已经打开的局面往前推一把，比重新开头更省力",
+    "周五 · 收获复盘：适合收尾、交付与小结，也别忘了犒劳自己",
+    "周六 · 休整蓄力：给自己留一点松弛感，休息好了好运才接得住",
+    "周日 · 静心沉淀：整理一下房间和心情，为下一周留出清爽的开场",
+]
+LOT_YI_POOL = [
+    "主动沟通", "整理计划", "推进正事", "联系贵人", "读书学习", "早睡养神",
+    "整理房间", "稳健理财", "适度运动", "表达心意", "复盘总结", "出门走走",
+    "专注当下", "好好吃饭", "给自己打气", "把想法写下来",
+]
+LOT_JI_POOL = [
+    "冲动消费", "情绪化争执", "熬夜拖延", "轻信他人", "急于求成", "过度分心",
+    "翻旧账", "暴饮暴食", "临时变卦", "替人担保", "反复纠结", "忽略身体信号",
+]
+LOT_SIGN_POOL = [
+    {"no": 1, "name": "青云直上", "rank": "上上签",
+     "verse": ["云开月出照前程", "一路春风步步升", "贵人相助添新力", "所求所愿渐成形"],
+     "explain": "此签主向上、通达。之前压着你的阻力正在松动，适合把准备已久的计划往前推一步；与人合作时多一分坦诚，会更容易遇到愿意帮你的人。",
+     "guide": "把握住眼前的机会，先做起来，再慢慢修正。"},
+    {"no": 2, "name": "紫气东来", "rank": "上上签",
+     "verse": ["东方旭日渐渐升", "旧事翻篇气象新", "心存善念多行路", "好景自会入家门"],
+     "explain": "紫气东来，主新气象与好消息。近期如果感到事情开始转顺，不必怀疑自己的判断；把心态放平，按节奏做该做的事，好运会在平常处落脚。",
+     "guide": "对新鲜的机会保持开放，但不必追着热闹跑。"},
+    {"no": 3, "name": "顺风行舟", "rank": "上签",
+     "verse": ["好风送舟过重山", "水阔天高路自宽", "莫因小事挂心上", "顺水推舟到彼岸"],
+     "explain": "顺风行舟，讲究借势而行。今天不必硬碰硬，顺着已有的关系和流程去推进，反而更省力；遇到小插曲别往心里去，它影响不了大方向。",
+     "guide": "少一点较劲，多一点顺势而为。"},
+    {"no": 4, "name": "花开富贵", "rank": "上签",
+     "verse": ["春来花发满枝头", "勤耕自有好收成", "家有喜气人安乐", "细水长流福自留"],
+     "explain": "花开有时，富贵靠积累。此签提醒你把目光放长远：今天适合认真经营手头的事和身边的人，不贪一时之快，福气会像花开一样慢慢铺开。",
+     "guide": "把日子过扎实，好事会在不经意间回报你。"},
+    {"no": 5, "name": "月满西楼", "rank": "中上签",
+     "verse": ["月到圆时少几分", "人生得失总相因", "放宽心事看来路", "自有清光照客身"],
+     "explain": "月满则亏，此签提醒你接纳不完美。今天若有一件事差一点点没成，不必急着否定自己；留一点余地，后续反而更容易调整到合适的位置。",
+     "guide": "允许事情慢一点、差一点，心宽路就宽。"},
+    {"no": 6, "name": "心静自明", "rank": "上签",
+     "verse": ["心静自然明是非", "不与人争自不亏", "闲看云卷云舒处", "好个清秋一局棋"],
+     "explain": "心静则明。此签主安定与清醒：今天的信息可能有点杂，越是着急越容易看错；先给自己一点安静的时间，答案往往就在最初的念头里。",
+     "guide": "把注意力从外面的声音收回来，听一听自己。"},
+    {"no": 7, "name": "贵人引路", "rank": "上上签",
+     "verse": ["有客轻敲月下门", "一语点醒梦中人", "莫辞相问多请教", "前路从今步步春"],
+     "explain": "贵人星动，主有人相助或得到提点。今天适合主动请教、主动联系，别怕麻烦别人；一句真诚的询问，可能就为你打开一扇门。",
+     "guide": "遇到愿意帮你的人，记得认真道谢并放在心上。"},
+    {"no": 8, "name": "步步生莲", "rank": "上签",
+     "verse": ["一步一莲自芬芳", "行稳何须问短长", "但把初心轻轻放", "清风明月伴身旁"],
+     "explain": "步步生莲，主脚踏实地的美。此签不鼓励你急于求成，而是提醒你把每个小步骤做到位；看似缓慢的积累，正在悄悄托起后面的好结果。",
+     "guide": "慢一点没关系，每一步都算数。"},
+    {"no": 9, "name": "水到渠成", "rank": "上签",
+     "verse": ["细水涓涓日夜流", "逢山开路不回头", "工夫下到自有报", "水到渠成不用求"],
+     "explain": "水到渠成，主努力之后的自然回报。今天不用反复追问「有没有结果」，把该做的动作做好，时间会站在你这边；中途也不必跟别人比快慢。",
+     "guide": "安安心心把今天的事做完，结果交给时间。"},
+    {"no": 10, "name": "云开见月", "rank": "上上签",
+     "verse": ["乌云散尽月光明", "久困心头一霎清", "旧事已随风去远", "新程正好趁风行"],
+     "explain": "云开见月，主拨云见日。若前阵子有些烦心事让你反复琢磨，此签表示转机已近；把旧情绪放下，新的好消息才有位置进来。",
+     "guide": "别再回头看，往前走，光会越来越亮。"},
+    {"no": 11, "name": "松鹤延年", "rank": "上签",
+     "verse": ["松青鹤寿岁悠悠", "心宽体健复何求", "闲来煮茶看云起", "平安最是胜封侯"],
+     "explain": "松鹤延年，主安康与长久。今天最值得投资的是身体和心情：按时吃饭、早点休息，别为了赶进度透支自己；细水长流比一时冲刺更重要。",
+     "guide": "照顾好自己，是所有好运的根基。"},
+    {"no": 12, "name": "灯火可亲", "rank": "中上签",
+     "verse": ["一盏清灯夜色深", "有人等你晚归门", "平凡烟火最滋味", "莫向远方问故人"],
+     "explain": "灯火可亲，主身边的人情与温暖。今天不妨把注意力放回日常：跟在意的人吃顿饭、说句贴心话；看似普通的陪伴，正是此刻最珍贵的福气。",
+     "guide": "把温柔留给身边的人，也留一点给自己。"},
+    {"no": 13, "name": "春风得意", "rank": "上上签",
+     "verse": ["春风拂面好扬鞭", "得意之时莫忘谦", "得势更须存厚道", "一路花开到眼前"],
+     "explain": "春风得意，主状态正好。今天适合展示自己、推进想做的事，你的表达和行动力都在线；记得顺境里保持谦和，好运才会留得更久。",
+     "guide": "大胆去做，但把姿态放低一点。"},
+    {"no": 14, "name": "静水流深", "rank": "上签",
+     "verse": ["静水流深不见波", "胸中丘壑自嵯峨", "不与世人争轻重", "自有清风载我过"],
+     "explain": "静水流深，主内在的力量。不必急着向别人证明什么，真正有分量的东西都在沉默里生长；今天适合默默准备，时机到了自然会被看见。",
+     "guide": "沉住气，蓄力比表态更有力量。"},
+    {"no": 15, "name": "守得云开", "rank": "中上签",
+     "verse": ["云深遮月夜漫漫", "守得初心莫怕难", "再等一刻天将晓", "清光依旧照人还"],
+     "explain": "守得云开，主耐心等候。此签提醒你：现在的缓慢不是失败，而是时候未到。只要方向没错，就别轻易否定之前的付出。",
+     "guide": "再坚持一下，也给自己留一点喘息的空间。"},
+    {"no": 16, "name": "鹏程万里", "rank": "上上签",
+     "verse": ["大鹏展翅乘风起", "直上青云九万里", "莫问前路几重山", "胸中自有凌云志"],
+     "explain": "鹏程万里，主格局与远行。今天适合把眼光放远一点，不被眼前的小得失绊住；你正在走的路虽然不短，但每一步都在把你带向更开阔的地方。",
+     "guide": "敢想敢做，同时把脚下的路走稳。"},
+    {"no": 17, "name": "和气生财", "rank": "上签",
+     "verse": ["和风和雨和人心", "和气自然生黄金", "遇事少争三分理", "笑口常开福气深"],
+     "explain": "和气生财，主人际与财气相通。今天与人打交道时尽量把语气放软一点，退一步不是吃亏，反而容易把局面谈成；好的关系会带来实实在在的收获。",
+     "guide": "多点笑脸与耐心，财运藏在人情里。"},
+    {"no": 18, "name": "岁岁平安", "rank": "上签",
+     "verse": ["一日平安一日闲", "一年顺遂一年安", "愿将好运分人享", "岁岁常欢心事宽"],
+     "explain": "岁岁平安，主平顺与安稳。没有大风大浪的日子，其实正是难得的福气；今天适合做点让自己安心的小事，把生活收拾得清清爽爽。",
+     "guide": "平平安安就是最好的签，珍惜眼前的静好。"},
+]
+# 给前 18 签补上「问事类别」，供签筒直抽的八类签使用
+_LOT_CAT_BY_NO = {
+    1: "career", 2: "chance", 3: "travel", 4: "wealth", 5: "love", 6: "study",
+    7: "chance", 8: "study", 9: "career", 10: "chance", 11: "health", 12: "home",
+    13: "career", 14: "study", 15: "love", 16: "travel", 17: "wealth", 18: "home",
+}
+for _lot_item in LOT_SIGN_POOL:
+    _lot_item["cat"] = _LOT_CAT_BY_NO.get(int(_lot_item.get("no") or 0), "chance")
+# 道家风格灵签 12 签：补足财运、感情、健康、家宅、出行、事业、学业、机遇八类问事签
+LOT_SIGN_POOL.extend([
+    {"no": 19, "name": "道法自然", "rank": "中吉签", "cat": "chance",
+     "verse": ["道法自然不用争", "云来云去自从容", "守得本心行正道", "适时而动自亨通"],
+     "explain": "道法自然，讲的是顺势而不强求。此刻若有一件事让你反复较劲，不妨先退半步，看清它的规律再行动；顺着天时与人心走，反而更容易水到渠成。",
+     "guide": "不急不躁，顺势而为，机缘自会靠近。"},
+    {"no": 20, "name": "紫气盈门", "rank": "上吉签", "cat": "wealth",
+     "verse": ["紫气东来满室春", "青牛载福过函关", "勤耕福田多善缘", "财自和顺入家门"],
+     "explain": "紫气盈门，主和气生财。此签提醒你：财运不在急于求成，而在诚信与勤勉。把手里的事做好，把该结的缘结好，收入会随着口碑与机会稳步增长。",
+     "guide": "取财有道，细水长流，福气越积越厚。"},
+    {"no": 21, "name": "上善若水", "rank": "上吉签", "cat": "wealth",
+     "verse": ["上善若水润无声", "利万物而不与争", "财从信义中流出", "细水长流日日增"],
+     "explain": "上善若水，主柔中带刚的聚财之道。今天适合以合作、让利、真诚沟通来换取更长远的关系；看似少争了一点，实际上把路走宽了。",
+     "guide": "把眼光放长，善待伙伴，财气自会回流。"},
+    {"no": 22, "name": "青鸾报喜", "rank": "上上签", "cat": "love",
+     "verse": ["青鸾衔信过瑶池", "月下良缘正此时", "两心相照无多语", "白首同心共一枝"],
+     "explain": "青鸾报喜，主良缘与好消息。若有在意的人，今天适合主动说一句真心话；真诚比技巧更有用，彼此心意相照，关系会自然向前一步。",
+     "guide": "把心意说出口，也把耐心留给彼此。"},
+    {"no": 23, "name": "月老牵丝", "rank": "上吉签", "cat": "love",
+     "verse": ["赤绳系足有前缘", "莫向春风问后先", "真心换得真心在", "花好月圆人亦圆"],
+     "explain": "月老牵丝，主缘分与陪伴。感情不必反复试探，把注意力放在日常的关心和担当上；你给出的真心，会在合适的时候得到回应。",
+     "guide": "珍惜眼前人，慢慢走，才走得远。"},
+    {"no": 24, "name": "松柏长青", "rank": "上上签", "cat": "health",
+     "verse": ["松柏青青耐岁寒", "丹田有气自安然", "早眠早起调神息", "福寿绵绵百病宽"],
+     "explain": "松柏长青，主元气与长寿。今天最宜养神：早一点睡、好好吃一顿饭、出门走走；身体的根基稳了，做其他事才有底气。",
+     "guide": "把作息调顺，把身体照顾好，就是最大的福。"},
+    {"no": 25, "name": "紫府炼形", "rank": "上吉签", "cat": "health",
+     "verse": ["紫府清虚养太和", "一呼一吸顺天时", "少思寡欲身心稳", "元气充盈百事宜"],
+     "explain": "紫府炼形，主清静养气。若最近思虑较多，今天适合给自己留一点安静的时间：深呼吸、散步、少看杂讯，心静下来，身体也会跟着轻松。",
+     "guide": "少耗神，多养气，身心安稳万事顺。"},
+    {"no": 26, "name": "德厚流光", "rank": "上吉签", "cat": "home",
+     "verse": ["德厚流光福自绵", "一门和气胜金钱", "敬长爱幼多体谅", "家宅安宁岁岁甜"],
+     "explain": "德厚流光，主家宅安宁。家里的事要多一分体谅、少一分计较；一句温和的话，往往比讲道理更能化解分歧，家和则福气自来。",
+     "guide": "家和万事兴，把好脾气留给最亲的人。"},
+    {"no": 27, "name": "云游四海", "rank": "中吉签", "cat": "travel",
+     "verse": ["云游四海任西东", "一路清风伴客踪", "出门且把心安放", "山水相逢有善缘"],
+     "explain": "云游四海，主出行顺遂。若有出门、远行或换环境的打算，此签主一路有清风相伴；提前做好准备，放宽心态，途中会遇到善意与新鲜机缘。",
+     "guide": "脚步放轻，心放宽，所到之处皆有风景。"},
+    {"no": 28, "name": "青牛载道", "rank": "上吉签", "cat": "career",
+     "verse": ["青牛稳步出函关", "大道堂堂自往还", "不疾不徐行正路", "功名终到白云间"],
+     "explain": "青牛载道，主稳中求进的事业运。你正在走的路方向是对的，不必因别人走得快而乱了节奏；把每一步走扎实，功名会在该来的时候到来。",
+     "guide": "行稳致远，守住正道，自有好结果。"},
+    {"no": 29, "name": "星斗拱辰", "rank": "上上签", "cat": "study",
+     "verse": ["星斗拱辰照玉京", "寒窗不负读书声", "心中自有清明镜", "一举登科万里程"],
+     "explain": "星斗拱辰，主学业与考试顺遂。此签主脑子清明、用功有回报；今天适合定下清晰计划，专注攻克最关键的一处，不必被杂事打乱心神。",
+     "guide": "静心苦读，功夫下到，自然榜上有名。"},
+    {"no": 30, "name": "灵龟献瑞", "rank": "上吉签", "cat": "chance",
+     "verse": ["灵龟负图出洛川", "玄机一点在眼前", "顺时而动休迟疑", "好事成双到今年"],
+     "explain": "灵龟献瑞，主机缘显现。最近若有一个看起来不错的机会，不妨认真评估后果断出手；犹犹豫豫反而容易错过，行动会把好运带到你身边。",
+     "guide": "看准时机，勇敢迈出一步，好事自然来。"},
+])
+
+
+# 九部传统灵签数据（压缩内嵌；数据来源 ShunShi AI 的 MIT 开源灵签库，已做精简与简体整理）
+LOT_DECKS_B64 = (
+    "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"
+)
+
+
+def _load_embedded_lot_decks():
+    """解压并整理内置传统签谱；返回 {deck_id: {...}}。"""
+    global _LOT_DECKS_CACHE
+    if _LOT_DECKS_CACHE is not None:
+        return _LOT_DECKS_CACHE
+    out = {}
+    try:
+        raw = zlib.decompress(base64.b64decode(LOT_DECKS_B64)).decode("utf-8")
+        data = json.loads(raw)
+        for d in data.get("decks", []):
+            did = str(d.get("id") or "")
+            meta = LOT_DECK_META.get(did, {})
+            signs = []
+            for row in d.get("signs", []):
+                try:
+                    no, name, rank, verse, explain, guide, duanyu = row[:7]
+                except Exception:
+                    continue
+                item = {
+                    "no": int(no), "name": str(name), "rank": str(rank),
+                    "verse": [str(x) for x in (verse or [])],
+                    "explain": str(explain), "guide": str(guide),
+                    "duanyu": [[str(a), str(b)] for a, b in (duanyu or [])],
+                    "deck_id": did, "deck_name": meta.get("name", did),
+                    "seal": meta.get("seal", "签"), "cat": "chance",
+                }
+                signs.append(item)
+            out[did] = {"id": did, "meta": meta, "signs": signs}
+    except Exception:
+        out = {}
+    _LOT_DECKS_CACHE = out
+    return out
+
+
+def get_lot_deck_signs(deck_id):
+    """取某部签谱的全部签；道门灵签使用程序里的原创 30 签。"""
+    did = str(deck_id or "daomen").strip().lower()
+    if did == "daomen":
+        meta = LOT_DECK_META["daomen"]
+        signs = []
+        for it in LOT_SIGN_POOL:
+            d = dict(it)
+            d.update({"deck_id": "daomen", "deck_name": meta["name"], "seal": meta["seal"], "cat": str(it.get("cat") or "chance")})
+            signs.append(d)
+        return signs
+    decks = _load_embedded_lot_decks()
+    if did in decks:
+        return list(decks[did]["signs"])
+    meta = LOT_DECK_META["daomen"]
+    return [dict(it, deck_id="daomen", deck_name=meta["name"], seal=meta["seal"], cat=str(it.get("cat") or "chance")) for it in LOT_SIGN_POOL]
+
+
+def get_lot_sign_by(deck_id, no):
+    try:
+        n = int(no)
+    except Exception:
+        return None
+    for sg in get_lot_deck_signs(deck_id):
+        if int(sg.get("no") or 0) == n:
+            return sg
+    return None
+
+
+def lot_deck_summary(deck_ids):
+    ids = normalize_lot_decks(deck_ids)
+    names = [LOT_DECK_META.get(k, {}).get("name", k) for k in ids]
+    if len(names) == 1:
+        return names[0]
+    if len(names) == 2:
+        return " / ".join(names) + "（随机）"
+    return names[0] + " 等%d部（随机）" % len(names)
+
+
+def lot_deck_counts(deck_ids):
+    return sum(len(get_lot_deck_signs(k)) for k in normalize_lot_decks(deck_ids))
+
+
+def _lot_font(size, bold=False):
+    size = max(8, int(round(size)))
+    key = (size, bool(bold))
+    if key not in _LOT_FONT_CACHE:
+        if bold:
+            paths = [r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\simhei.ttf",
+                     r"C:\Windows\Fonts\simkai.ttf"]
+        else:
+            paths = [r"C:\Windows\Fonts\simkai.ttf", r"C:\Windows\Fonts\STKAITI.TTF",
+                     r"C:\Windows\Fonts\msyhbd.ttc"]
+        f = None
+        for p in paths:
+            try:
+                if os.path.isfile(p):
+                    f = ImageFont.truetype(p, size)
+                    break
+            except Exception:
+                f = None
+        if f is None:
+            try:
+                f = ImageFont.load_default()
+            except Exception:
+                f = None
+        _LOT_FONT_CACHE[key] = f
+    return _LOT_FONT_CACHE[key]
+
+
+def _lot_vgrad(w, h, top, bottom):
+    img = Image.new("RGB", (1, max(1, int(h))))
+    p = img.load()
+    for y in range(int(h)):
+        t = y / float(max(1, int(h) - 1))
+        p[0, y] = (int(top[0] + (bottom[0] - top[0]) * t),
+                   int(top[1] + (bottom[1] - top[1]) * t),
+                   int(top[2] + (bottom[2] - top[2]) * t))
+    return img.resize((int(w), int(h)), Image.BICUBIC).convert("RGBA")
+
+
+def _lot_round_mask(size, box, radius):
+    mask = Image.new("L", size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle(box, radius=max(1, int(radius)), fill=255)
+    return mask
+
+
+# 离线黄历数据（2025-2028，压缩内嵌；由 cnlunar 算法离线生成）
+LOT_ALMANAC_B64 = (
+    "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"
+    "M1sdRZmHRnqcg5jJX/0XjJ7JLA=="
+)
+
+
+_LOT_ALMANAC_CACHE = None
+
+
+def lot_almanac(day=None):
+    """离线黄历（2025-2028）：农历、干支、冲煞、宜忌、值神、建除、星宿、节气。"""
+    global _LOT_ALMANAC_CACHE
+    if day is None:
+        day = datetime.date.today()
+    elif isinstance(day, str):
+        try:
+            day = datetime.date.fromisoformat(day[:10])
+        except Exception:
+            day = datetime.date.today()
+    elif isinstance(day, datetime.datetime):
+        day = day.date()
+    key = day.isoformat()
+    wd = "星期" + "一二三四五六日"[day.weekday()]
+    base = {
+        "date": key, "weekday": wd, "lunar": "", "ganzhi": "", "clash": "",
+        "yi": [], "ji": [], "officer": "", "god": "", "star": "", "term": "", "zodiac": "",
+    }
+    try:
+        if _LOT_ALMANAC_CACHE is None:
+            _LOT_ALMANAC_CACHE = json.loads(
+                zlib.decompress(base64.b64decode(LOT_ALMANAC_B64)).decode("utf-8"))
+        row = _LOT_ALMANAC_CACHE.get(key)
+    except Exception:
+        row = None
+    if not row:
+        return base
+    try:
+        base.update({
+            "lunar": str(row[0] or ""), "ganzhi": str(row[1] or ""),
+            "clash": str(row[2] or ""), "yi": list(row[3] or []), "ji": list(row[4] or []),
+            "officer": str(row[5] or ""), "god": str(row[6] or ""),
+            "star": str(row[7] or ""), "term": str(row[8] or ""), "zodiac": str(row[9] or ""),
+        })
+    except Exception:
+        pass
+    return base
+
+
+# ===== V2.0 抽签视觉：抽象左侧图标、实体感签筒/竹签/筊杯、简洁签面、选类型与首签图签 =====
+def _lot_rank_font(size):
+    """签等大字：楷体为主，笔画粗细适中、字距舒展；不抢印章和图标。"""
+    size = max(8, int(round(size)))
+    key = ("rank", size)
+    if key not in _LOT_FONT_CACHE:
+        f = None
+        for p in (r"C:\Windows\Fonts\STKAITI.TTF", r"C:\Windows\Fonts\STLITI.TTF",
+                  r"C:\Windows\Fonts\simkai.ttf", r"C:\Windows\Fonts\STXINGKA.TTF"):
+            try:
+                if os.path.isfile(p):
+                    f = ImageFont.truetype(p, size)
+                    break
+            except Exception:
+                f = None
+        if f is None:
+            f = _lot_font(size, bold=False)
+        _LOT_FONT_CACHE[key] = f
+    return _LOT_FONT_CACHE[key]
+
+
+def _lot_call_font(size):
+    """书法字体：用于签等大字、首签标题。"""
+    size = max(8, int(round(size)))
+    key = ("call", size)
+    if key not in _LOT_FONT_CACHE:
+        f = None
+        for p in (r"C:\Windows\Fonts\STXINGKA.TTF", r"C:\Windows\Fonts\STLITI.TTF",
+                  r"C:\Windows\Fonts\STKAITI.TTF", r"C:\Windows\Fonts\simkai.ttf"):
+            try:
+                if os.path.isfile(p):
+                    f = ImageFont.truetype(p, size)
+                    break
+            except Exception:
+                f = None
+        if f is None:
+            f = _lot_font(size, bold=True)
+        _LOT_FONT_CACHE[key] = f
+    return _LOT_FONT_CACHE[key]
+
+
+def _lot_mix(c1, c2, t):
+    t = max(0.0, min(1.0, float(t)))
+    return tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(3))
+
+
+def _lot_paste_center(base, im, cx, cy):
+    x = int(round(cx - im.width / 2.0))
+    y = int(round(cy - im.height / 2.0))
+    base.alpha_composite(im, (max(0, x), max(0, y))) if x >= 0 and y >= 0 else base.paste(im, (x, y), im)
+
+
+def _lot_rot(im, angle):
+    if abs(float(angle)) < 0.05:
+        return im
+    return im.rotate(float(angle), resample=Image.BICUBIC, expand=True)
+
+
+def _lot_card_icon(d, cx, cy, r, col, alpha, kind=0, width=2):
+    """签面上的极小图标：0 云日、1 三竹签、2 双环。跟着签面一起旋转。"""
+    c = (col[0], col[1], col[2], int(alpha))
+    if kind == 0:
+        # 云上小日
+        rr = r * 0.34
+        d.ellipse([cx - rr, cy - r * 0.58 - rr, cx + rr, cy - r * 0.58 + rr], outline=c, width=width)
+        d.arc([cx - r, cy - r * 0.20, cx + r * 0.15, cy + r * 0.62], 200, 350, fill=c, width=width)
+        d.arc([cx - r * 0.25, cy - r * 0.02, cx + r * 0.95, cy + r * 0.78], 190, 340, fill=c, width=width)
+        d.line([(cx - r * 1.05, cy + r * 0.72), (cx + r * 1.05, cy + r * 0.72)], fill=c, width=max(1, width - 1))
+    elif kind == 1:
+        for dx, dy in ((-0.55, 0.15), (0.0, -0.25), (0.55, 0.15)):
+            x0, y0 = cx + dx * r * 0.55, cy + r * 0.62
+            x1, y1 = cx + dx * r, cy + dy * r
+            d.line([(x0, y0), (x1, y1)], fill=c, width=width)
+            rr = max(1.0, r * 0.11)
+            d.ellipse([x1 - rr, y1 - rr, x1 + rr, y1 + rr], fill=c)
+        d.arc([cx - r * 0.62, cy + r * 0.30, cx + r * 0.62, cy + r * 1.05], 0, 180, fill=c, width=width)
+    else:
+        d.arc([cx - r, cy - r * 0.85, cx + r * 0.25, cy + r * 0.40], 20, 320, fill=c, width=width)
+        d.arc([cx - r * 0.25, cy - r * 0.40, cx + r, cy + r * 0.85], 200, 140, fill=c, width=width)
+        d.ellipse([cx - r * 0.14, cy - r * 0.14, cx + r * 0.14, cy + r * 0.14], outline=c, width=max(1, width - 1))
+
+
+# ---------------------------------------------------------------- 左侧「抽签」抽象徽章
+def render_lot_tab(w, h, bright=False, phase=0.0):
+    """左侧「抽签」挂件：朱漆签筒竖写「抽签」二字，竹签插在筒口内、签头轻轻摇晃。"""
+    w, h = max(20, int(w)), max(24, int(h))
+    ph = int(round(float(phase) * 12.0)) % 12
+    key = ("lot_tab_v24", w, h, bool(bright), ph)
+    if key in _LOT_PIL_CACHE:
+        return _LOT_PIL_CACHE[key]
+    S = 3
+    W, H = w * S, h * S
+    cx = W / 2.0
+    out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d0 = ImageDraw.Draw(out, "RGBA")
+
+    body_x0, body_x1 = W * 0.185, W * 0.815
+    body_y0, body_y1 = H * 0.405, H * 0.955
+    bw = body_x1 - body_x0
+    rad = max(4, int(bw * 0.22))
+    ph_ang = 2.0 * math.pi * (ph / 12.0)
+    rim_h = bw * 0.22
+    rim_box = [body_x0 - W * 0.015, body_y0 - rim_h * 0.55,
+               body_x1 + W * 0.015, body_y0 + rim_h * 0.55]
+
+    # 1) 朱漆签筒筒身（先画筒，筒口内壁挖空；竹签稍后插进筒口里）
+    grad = _lot_vgrad(W, H, (204, 58, 40) if bright else (166, 38, 28), (96, 16, 14))
+    mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([body_x0, body_y0, body_x1, body_y1], radius=rad, fill=255)
+    tube = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    tube.paste(grad, (0, 0), mask)
+    td = ImageDraw.Draw(tube, "RGBA")
+    # 筒身纵向高光
+    td.rounded_rectangle([body_x0 + bw * 0.10, body_y0 + bw * 0.20, body_x0 + bw * 0.24, body_y1 - bw * 0.18],
+                         radius=max(2, int(bw * 0.07)), fill=(255, 226, 172, 36 if not bright else 58))
+    # 金边（外粗内细）
+    td.rounded_rectangle([body_x0, body_y0, body_x1, body_y1], radius=rad,
+                         outline=(250, 212, 134, 255) if bright else (236, 192, 108, 255),
+                         width=max(2, int(W * 0.048)))
+    td.rounded_rectangle([body_x0 + bw * 0.085, body_y0 + bw * 0.095, body_x1 - bw * 0.085, body_y1 - bw * 0.085],
+                         radius=max(2, rad - int(bw * 0.07)),
+                         outline=(255, 240, 196, 150), width=max(1, int(W * 0.018)))
+    # 筒口：深色内壁（签根落在内壁里）+ 金圈
+    td.ellipse(rim_box, fill=(40, 14, 10, 255), outline=(250, 214, 138, 255), width=max(2, int(W * 0.030)))
+    # 内壁后缘再压一道暗影，做出筒口深度
+    td.arc(rim_box, 190, 350, fill=(22, 7, 5, 220), width=max(1, int(W * 0.020)))
+    td.arc([body_x0 + bw * 0.14, body_y0 + bw * 0.05, body_x1 - bw * 0.14, body_y1 - bw * 0.16],
+           26, 154, fill=(255, 216, 138, 185), width=max(1, int(W * 0.020)))
+    # 底部一道细金线
+    td.line([(body_x0 + bw * 0.20, body_y1 - bw * 0.16), (body_x1 - bw * 0.20, body_y1 - bw * 0.16)],
+            fill=(255, 228, 166, 170), width=max(1, int(W * 0.016)))
+    # 筒身竖写「抽签」：同款书法字体，字距收紧居中，上下留出和许愿符相近的呼吸边
+    fs = max(11, int(H * 0.158))
+    font = _lot_call_font(fs)
+    for ci, ch in enumerate("抽签"):
+        yy = H * (0.572 + ci * 0.188)
+        td.text((cx + W * 0.024, yy + H * 0.010), ch, font=font, fill=(34, 8, 6, 170), anchor="mm")
+        td.text((cx, yy), ch, font=font, fill=(255, 243, 202, 255) if bright else (250, 226, 170, 255), anchor="mm")
+    out = Image.alpha_composite(out, tube)
+
+    # 2) 竹签：签根收拢在筒口正中、签头向上向外散开（和上香「上开下合」一致），随 phase 轻晃
+    sticks = [(-0.045, 0.280, -27.0, 0), (-0.015, 0.335, -9.0, 1),
+              (0.015, 0.315, 9.0, 2), (0.045, 0.255, 27.0, 3)]
+    base_y = body_y0 + rim_h * 0.38
+    for bx_f, ln_f, ang0, k in sticks:
+        sway = math.sin(ph_ang + k * 1.62) * 3.6 + math.sin(ph_ang * 0.5 + k) * 1.2
+        ang = ang0 + sway
+        sw = max(5, int(W * 0.072))
+        sl = max(12, int(H * ln_f))
+        chip = Image.new("RGBA", (sw + 6, sl + 6), (0, 0, 0, 0))
+        cd = ImageDraw.Draw(chip, "RGBA")
+        cd.rounded_rectangle([3, 3, sw + 2, sl + 2], radius=max(2, sw // 2),
+                             fill=(241, 220, 172, 255), outline=(78, 38, 14, 255),
+                             width=max(1, int(W * 0.014)))
+        cd.rounded_rectangle([3 + max(2, sw * 0.20), 4, 3 + max(3, sw * 0.42), sl - 1],
+                             radius=max(1, sw // 4), fill=(255, 248, 222, 200))
+        # 签头朱砂红帽
+        cd.rounded_rectangle([3, 3, sw + 2, 3 + max(5, int(sl * 0.14))], radius=max(2, sw // 2),
+                             fill=(168, 36, 26, 255))
+        # PIL 正角度是逆时针；这里按「ang 为相对竖直向外/向右倾」来摆，让签脚固定在 base_x、签头向外散开
+        chipr = chip.rotate(-ang, resample=Image.BICUBIC, expand=True)
+        rad_a = math.radians(ang)
+        base_x = cx + bx_f * bw
+        ctr_x = base_x + math.sin(rad_a) * sl * 0.5
+        ctr_y = base_y - math.cos(rad_a) * sl * 0.5
+        _lot_paste_center(out, chipr, ctr_x, ctr_y)
+
+    # 3) 筒口前沿金唇压到签根上方：签根藏在筒口里，不是浮在筒外
+    front = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    fd = ImageDraw.Draw(front, "RGBA")
+    # 前沿下方薄薄一弯筒壁，盖住伸到筒口前缘以下的签脚
+    fd.arc(rim_box, 0, 180, fill=(250, 214, 138, 255), width=max(2, int(W * 0.030)))
+    fd.arc([rim_box[0] + W * 0.020, rim_box[1] + H * 0.004,
+            rim_box[2] - W * 0.020, rim_box[3] - H * 0.004],
+           8, 172, fill=(255, 234, 176, 120), width=max(1, int(W * 0.014)))
+    out = Image.alpha_composite(out, front)
+
+    # 悬停时签头附近几点细碎金光
+    if bright:
+        d0 = ImageDraw.Draw(out, "RGBA")
+        sx, sy = cx + bw * 0.34, H * 0.16
+        for dx, dy, ll in ((1, 0, W * 0.10), (0, 1, W * 0.10), (0.7, 0.7, W * 0.06), (-0.7, 0.7, W * 0.06)):
+            d0.line([(sx - dx * ll, sy - dy * ll), (sx + dx * ll, sy + dy * ll)], fill=(255, 245, 205, 220),
+                    width=max(1, int(W * 0.014)))
+    res = out.resize((w, h), Image.LANCZOS)
+    if len(_LOT_PIL_CACHE) > 300:
+        _LOT_PIL_CACHE.clear()
+    _LOT_PIL_CACHE[key] = res
+    return res
+
+
+def render_lot_today_tab(w, h, bright=False):
+    """抽签下方「今日事」小挂件：朱漆细长签牌吊坠（顶部红绳挂环 + 底部小金流苏），
+    金色「今日事」四字竖排，与左侧抽签朱漆圆牌同一套漆色与描金风格。"""
+    w, h = max(20, int(w)), max(24, int(h))
+    key = ("lot_today_tab_v21", w, h, bool(bright))
+    if key in _LOT_PIL_CACHE:
+        return _LOT_PIL_CACHE[key]
+    S = 3
+    W, H = w * S, h * S
+    cx = W / 2.0
+    out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    px0, py0, px1, py1 = W * 0.16, H * 0.145, W * 0.84, H * 0.845
+    rad = max(3, int(W * 0.22))
+    # 透明抠图窗：不画半透明投影/外发光，避免桌面上出现黑边黑块
+
+    # 顶部红绳挂环 + 短绳（先画，压在签牌后面）
+    d = ImageDraw.Draw(out, "RGBA")
+    lw_red = max(2, int(W * 0.052))
+    lw_gold = max(1, int(W * 0.020))
+    try:
+        d.arc([cx - W * 0.15, H * 0.004, cx + W * 0.15, H * 0.115], 180, 360,
+              fill=(132, 20, 22, 255), width=lw_red)
+        d.arc([cx - W * 0.15, H * 0.004, cx + W * 0.15, H * 0.115], 180, 360,
+              fill=(248, 200, 112, 235), width=lw_gold)
+    except Exception:
+        pass
+    d.line([(cx, H * 0.058), (cx, py0 + H * 0.035)], fill=(132, 20, 22, 255), width=lw_red + 1)
+    d.line([(cx, H * 0.058), (cx, py0 + H * 0.035)], fill=(248, 200, 112, 225), width=lw_gold)
+
+    # 朱漆签牌牌身
+    grad = _lot_vgrad(W, H, (180, 50, 36) if bright else (150, 34, 26), (82, 14, 12))
+    mask = _lot_round_mask((W, H), [px0, py0, px1, py1], rad)
+    plate = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    plate.paste(grad, (0, 0), mask)
+    pd = ImageDraw.Draw(plate, "RGBA")
+    # 漆面纵向高光（细长一条，不是分段）
+    pd.rounded_rectangle([px0 + W * 0.07, py0 + H * 0.05, px0 + W * 0.17, py1 - H * 0.05],
+                         radius=max(1, int(W * 0.05)), fill=(255, 222, 168, 24 if not bright else 40))
+    # 外金边 + 内细金线
+    pd.rounded_rectangle([px0, py0, px1, py1], radius=rad,
+                         outline=(247, 208, 128, 255) if bright else (235, 192, 110, 255),
+                         width=max(2, int(W * 0.060)))
+    pd.rounded_rectangle([px0 + W * 0.075, py0 + H * 0.025, px1 - W * 0.075, py1 - H * 0.025],
+                         radius=max(2, rad - int(W * 0.06)),
+                         outline=(255, 236, 184, 160), width=max(1, int(W * 0.022)))
+    # 顶部穿绳孔（金环包边）
+    hole_y = py0 + H * 0.035
+    hr = W * 0.072
+    pd.ellipse([cx - hr, hole_y - hr, cx + hr, hole_y + hr], fill=(42, 12, 8, 255),
+               outline=(250, 218, 148, 255), width=max(1, int(W * 0.032)))
+    # 竖排「今日事」：三字与上方「抽签」、许愿符同款紧凑字距，整体居中留在牌面内不顶边
+    fs = max(10, int(H * 0.145))
+    font = _lot_call_font(fs)
+    for ci, ch in enumerate("今日事"):
+        yy = H * (0.380 + ci * 0.162)
+        pd.text((cx + W * 0.016, yy + W * 0.020), ch, font=font, fill=(38, 10, 8, 150), anchor="mm")
+        pd.text((cx, yy), ch, font=font, fill=(255, 238, 188, 255) if bright else (249, 222, 164, 255), anchor="mm")
+    plate = Image.alpha_composite(plate, Image.new("RGBA", (W, H), (0, 0, 0, 0)))
+    out = Image.alpha_composite(out, plate)
+
+    # 底部小金口 + 红金小流苏
+    d = ImageDraw.Draw(out, "RGBA")
+    ty = py1 + H * 0.006
+    cap_w, cap_h = W * 0.12, H * 0.030
+    d.rounded_rectangle([cx - cap_w, ty, cx + cap_w, ty + cap_h], radius=max(1, int(H * 0.010)),
+                        fill=(232, 186, 100, 255), outline=(92, 54, 16, 255), width=max(1, int(W * 0.018)))
+    for k in (-1, 0, 1):
+        x_top = cx + k * W * 0.055
+        x_bot = cx + k * W * 0.090
+        col = (178, 42, 32, 255) if k else (226, 74, 50, 255)
+        d.line([(x_top, ty + cap_h * 0.70), (x_bot, H * 0.992)], fill=col, width=max(1, int(W * 0.040)))
+        d.line([(x_top, ty + cap_h * 0.70), (x_bot, H * 0.992)], fill=(255, 214, 136, 150), width=max(1, int(W * 0.014)))
+
+    if bright:
+        ov = Image.new("RGBA", (W, H), (255, 232, 180, 22))
+        ov.putalpha(ImageChops.multiply(ov.getchannel("A"), mask))
+        out = Image.alpha_composite(out, ov)
+        sx, sy = px1 - W * 0.11, py0 + H * 0.06
+        for dx, dy, ll in ((1, 0, W * 0.13), (0, 1, W * 0.13), (0.7, 0.7, W * 0.08), (-0.7, 0.7, W * 0.08)):
+            d.line([(sx - dx * ll, sy - dy * ll), (sx + dx * ll, sy + dy * ll)],
+                   fill=(255, 245, 205, 230), width=max(1, int(W * 0.022)))
+    res = out.resize((w, h), Image.LANCZOS)
+    if len(_LOT_PIL_CACHE) > 300:
+        _LOT_PIL_CACHE.clear()
+    _LOT_PIL_CACHE[key] = res
+    return res
+
+
+# ---------------------------------------------------------------- 签筒（分开画竹签，可单独轻晃）
+def _lot_tube_geometry(w, h):
+    w, h = max(60, int(w)), max(80, int(h))
+    mx = max(36, int(round(w * 0.52)))
+    my = max(20, int(round(w * 0.28)))
+    CW, CH = w + 2 * mx, h + 2 * my
+    return CW, CH, mx, my
+
+
+def _lot_tube_art(w, h, jig=0.0, seal="道", glow=0.0):
+    """画一张正立的签筒（含独立轻晃的竹签）；返回 2 倍画布与坐标。"""
+    w, h = max(60, int(w)), max(80, int(h))
+    CW, CH, mx, my = _lot_tube_geometry(w, h)
+    S = 2
+    W, H = CW * S, CH * S
+    ox, oy, tw, th = mx * S, my * S, w * S, h * S
+    cx = ox + tw / 2.0
+    top, bottom = oy, oy + th
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    # 透明色键舞台：绝不画半透明投影/外发光，否则摇签时签筒后面会变成黑色块
+    d = ImageDraw.Draw(canvas, "RGBA")
+    # 竹签：9 支，签头随着 jig 轻轻错动
+    rng = random.Random(11)
+    n = 9
+    for i in range(n):
+        f = i / float(n - 1) - 0.5
+        wob = math.sin(i * 1.73 + jig * 4.2) * tw * 0.020 * jig
+        lift = math.cos(i * 1.21 + jig * 3.1) * th * 0.030 * jig
+        bx = cx + f * 0.46 * tw + rng.uniform(-0.012, 0.012) * tw
+        by = top + 0.455 * th
+        tx = cx + f * 0.72 * tw + rng.uniform(-0.03, 0.03) * tw + wob
+        ty = top + (0.075 + 0.20 * abs(f) + rng.uniform(0.0, 0.055)) * th + lift
+        # 竹签主体：深边 + 象牙色 + 细高光；不画红点分段
+        d.line([(bx, by), (tx, ty)], fill=(90, 50, 20, 255), width=max(4, int(tw * 0.055)))
+        d.line([(bx, by), (tx, ty)], fill=(241, 217, 164, 255), width=max(2, int(tw * 0.036)))
+        d.line([(bx - tw * 0.006, by), (tx - tw * 0.006, ty)], fill=(255, 243, 208, 190),
+               width=max(1, int(tw * 0.012)))
+        # 签头：一个很小的朱砂圆点，不是一段一段的色块
+        px = tx; py = ty
+        rr = max(1.6, tw * 0.014)
+        # 签头是竹签截面：暖金小圆，不画红点
+        d.ellipse([px - rr, py - rr, px + rr, py + rr], fill=(255, 238, 198, 255),
+                  outline=(110, 66, 28, 220), width=max(1, int(tw * 0.008)))
+    # 筒口内壁
+    d.ellipse([cx - 0.36 * tw, top + 0.325 * th, cx + 0.36 * tw, top + 0.475 * th],
+              fill=(46, 14, 11, 255), outline=(124, 69, 28, 255), width=max(2, int(tw * 0.024)))
+    # 筒身：上宽下略收，通体朱漆渐变
+    body_pts = [(cx - 0.345 * tw, top + 0.395 * th), (cx + 0.345 * tw, top + 0.395 * th),
+                (cx + 0.295 * tw, bottom - 0.045 * th), (cx - 0.295 * tw, bottom - 0.045 * th)]
+    bmask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(bmask).polygon(body_pts, fill=255)
+    bgrad = _lot_vgrad(W, H, (172, 48, 35), (78, 17, 13))
+    body = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    body.paste(bgrad, (0, 0), bmask)
+    tex = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tex)
+    for _ in range(24):
+        gx = cx + rng.uniform(-0.31, 0.31) * tw
+        gy0 = top + rng.uniform(0.41, 0.55) * th
+        gy1 = bottom - rng.uniform(0.06, 0.18) * th
+        col = (255, 174, 108, rng.randint(12, 32)) if rng.random() < 0.5 else (36, 6, 5, rng.randint(16, 38))
+        td.line([(gx, gy0), (gx + rng.uniform(-0.02, 0.02) * tw, gy1)], fill=col, width=max(1, int(tw * 0.008)))
+    tex.putalpha(ImageChops.multiply(tex.getchannel("A"), bmask))
+    body = Image.alpha_composite(body, tex)
+    # 圆筒高光（左暖右暗）
+    hl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(hl)
+    hd.rectangle([cx - 0.31 * tw, top + 0.40 * th, cx - 0.19 * tw, bottom - 0.05 * th], fill=(255, 170, 105, 40))
+    hd.rectangle([cx + 0.18 * tw, top + 0.40 * th, cx + 0.31 * tw, bottom - 0.05 * th], fill=(28, 4, 4, 56))
+    hl.putalpha(ImageChops.multiply(hl.getchannel("A"), bmask))
+    body = Image.alpha_composite(body, hl)
+    canvas = Image.alpha_composite(canvas, body)
+    d = ImageDraw.Draw(canvas, "RGBA")
+    # 筒身两侧暗边
+    d.line([(cx - 0.345 * tw, top + 0.395 * th), (cx - 0.295 * tw, bottom - 0.045 * th)],
+           fill=(48, 12, 10, 230), width=max(2, int(tw * 0.018)))
+    d.line([(cx + 0.345 * tw, top + 0.395 * th), (cx + 0.295 * tw, bottom - 0.045 * th)],
+           fill=(48, 12, 10, 230), width=max(2, int(tw * 0.018)))
+    # 筒口金边
+    d.ellipse([cx - 0.36 * tw, top + 0.325 * th, cx + 0.36 * tw, top + 0.475 * th],
+              outline=(241, 199, 110, 255), width=max(3, int(tw * 0.034)))
+    d.arc([cx - 0.33 * tw, top + 0.340 * th, cx + 0.33 * tw, top + 0.462 * th], 200, 340,
+          fill=(255, 234, 172, 210), width=max(1, int(tw * 0.012)))
+    # 筒底金边
+    d.ellipse([cx - 0.295 * tw, bottom - 0.105 * th, cx + 0.295 * tw, bottom - 0.005 * th],
+              fill=(64, 15, 11, 255), outline=(232, 186, 98, 240), width=max(2, int(tw * 0.026)))
+    # 筒身金线云纹（细、淡，不是分段）
+    for rr, ay, a in ((0.22, 0.53, 86), (0.18, 0.64, 72), (0.14, 0.75, 62)):
+        d.arc([cx - rr * tw, top + (ay - 0.06) * th, cx + rr * tw, top + (ay + 0.06) * th],
+              195, 345, fill=(255, 219, 144, a), width=max(1, int(tw * 0.010)))
+    # 小印记：单字（随签谱变化）
+    R = tw * 0.115
+    scy = top + 0.635 * th
+    d.ellipse([cx - R, scy - R, cx + R, scy + R], fill=(96, 22, 15, 190), outline=(248, 207, 124, 235),
+              width=max(1, int(tw * 0.014)))
+    try:
+        sf = _lot_call_font(max(9, int(R * 1.42)))
+        d.text((cx, scy + R * 0.02), str(seal or "道")[:1], font=sf, fill=(255, 224, 151, 255), anchor="mm")
+    except Exception:
+        pass
+    return canvas, S, (CW, CH), (cx, bottom)
+
+
+def render_lot_tube_frame(w, h, rot=0.0, jig=0.0, glow=0.0, seal="道"):
+    """签筒摇晃帧：竹签相对筒身轻晃，整体绕底部旋转。"""
+    key = ("lot_tube_frame_v20", int(w), int(h), round(float(rot), 1), round(float(jig), 2),
+           round(float(glow), 1), str(seal)[:1])
+    if key in _LOT_PIL_CACHE:
+        return _LOT_PIL_CACHE[key]
+    art, S, (CW, CH), (pcx, pbottom) = _lot_tube_art(w, h, jig=jig, seal=seal, glow=glow)
+    W, H = art.size
+    if abs(float(rot)) > 0.05:
+        art = art.rotate(float(rot), resample=Image.BICUBIC, center=(pcx, pbottom), expand=False)
+    out = art.resize((CW, CH), Image.LANCZOS)
+    if len(_LOT_PIL_CACHE) > 300:
+        _LOT_PIL_CACHE.clear()
+    _LOT_PIL_CACHE[key] = out
+    return out
+
+
+# ---------------------------------------------------------------- 红漆签筒直抽（八支空白竹签，不再写类别）
+LOT_DRAW_W, LOT_DRAW_H = 270, 348
+
+
+def _lot_draw_stick_specs(w, h):
+    """八支扇形竹签的 (签根, 签头) 坐标；active 时抬高。"""
+    w, h = float(w), float(h)
+    cx = w / 2.0
+    mouth_y = h * 0.665
+    specs = []
+    n = 8
+    for i in range(n):
+        f = i / float(n - 1) - 0.5
+        bx = cx + f * w * 0.32
+        by = mouth_y + h * 0.055
+        tx = cx + f * w * 0.86 + (0.018 * w if i % 2 else -0.012 * w)
+        ty = h * (0.105 + 0.27 * abs(f) + (0.025 if i % 2 else 0.0))
+        specs.append({"base": (bx, by), "tip": (tx, ty), "f": f})
+    return specs
+
+
+def _lot_draw_nearest(x, y, w, h):
+    """返回离 (x,y) 最近的竹签下标；离所有竹签都太远时返回 -1（避免点空白也抽签）。"""
+    specs = _lot_draw_stick_specs(w, h)
+    best, bi = 1e18, -1
+    for i, sp in enumerate(specs):
+        bx, by = sp["base"]; tx, ty = sp["tip"]
+        vx, vy = tx - bx, ty - by
+        L2 = vx * vx + vy * vy or 1.0
+        t = max(0.0, min(1.0, ((x - bx) * vx + (y - by) * vy) / L2))
+        px, py = bx + vx * t, by + vy * t
+        # 靠近签头权重更高
+        d2 = (x - px) ** 2 + (y - py) ** 2
+        if d2 < best:
+            best, bi = d2, i
+    limit_r = max(22.0, w * 0.135)
+    return bi if best <= limit_r * limit_r else -1
+
+
+def render_lot_draw_tube(w, h, active=-1, seal="道", lift=0.0):
+    """红漆签筒：八支素面竹签插在筒里；悬停/选中时那一支往上抽起。"""
+    w, h = max(180, int(w)), max(230, int(h))
+    key = ("lot_draw_tube_v20", w, h, int(active), str(seal)[:1], round(float(lift), 1))
+    if key in _LOT_PIL_CACHE:
+        return _LOT_PIL_CACHE[key]
+    S = 2
+    W, H = w * S, h * S
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    # 透明舞台：不画柔和底光/桌面阴影，避免透明色键在桌面上形成黑块
+    specs = _lot_draw_stick_specs(w, h)
+    d = ImageDraw.Draw(canvas, "RGBA")
+    order = [i for i in range(len(specs)) if i != active] + ([active] if 0 <= active < len(specs) else [])
+    mouth_y = h * 0.665 * S
+    for i in order:
+        sp = specs[i]
+        bx, by = sp["base"][0] * S, sp["base"][1] * S
+        tx, ty = sp["tip"][0] * S, sp["tip"][1] * S
+        if i == active:
+            extra = (h * 0.085 + lift) * S
+            ty -= extra
+            bx += (w * 0.5 * S - bx) * 0.10
+            tx += (w * 0.5 * S - tx) * 0.06
+        # 竹签：细长、通体连续，不写类别、不刻号
+        wd_outer = max(5, int(W * 0.040))
+        wd_inner = max(2, int(W * 0.026))
+        # 选中时只把竹签抬高并提亮，不加半透明外发光（避免透明窗口出现暗边）
+        d.line([(bx, by), (tx, ty)], fill=(74, 38, 15, 255), width=wd_outer)
+        d.line([(bx, by), (tx, ty)], fill=(255, 230, 172, 255) if i == active else (235, 207, 154, 255),
+               width=wd_inner)
+        d.line([(bx - W * 0.005, by), (tx - W * 0.005, ty)], fill=(255, 247, 219, 185),
+               width=max(1, int(W * 0.007)))
+        # 签头：素面竹签圆角截面（不画红点，避免像点燃的线香）
+        tr = max(2.5, W * 0.011)
+        d.ellipse([tx - tr, ty - tr, tx + tr, ty + tr], fill=(255, 238, 200, 255),
+                  outline=(88, 46, 18, 235), width=max(1, int(W * 0.005)))
+        # 签头下方一道极细朱砂刻线
+        d.line([(tx - W * 0.010, ty + tr * 2.6), (tx + W * 0.010, ty + tr * 2.6)],
+               fill=(172, 44, 30, 220), width=max(1, int(W * 0.007)))
+        # 签身一抹淡金粉（连续高光，不是分段）
+        mx_, my_ = (bx + tx) * 0.5, (by + ty) * 0.5
+        d.line([(mx_ - W * 0.005, my_), (mx_ + W * 0.005, my_)], fill=(255, 248, 222, 105),
+               width=max(1, int(W * 0.012)))
+    # 签筒开口内壁
+    ocx = W * 0.5
+    orx, ory = W * 0.265, H * 0.042
+    oy = mouth_y
+    d.ellipse([ocx - orx, oy - ory, ocx + orx, oy + ory], fill=(42, 12, 10, 255),
+              outline=(132, 74, 30, 255), width=max(2, int(W * 0.018)))
+    # 筒身：上宽下收的朱漆桶
+    top_y = oy - H * 0.005
+    bot_y = H * 0.925
+    top_w = W * 0.275
+    bot_w = W * 0.225
+    pts = [(ocx - top_w, top_y + H * 0.005), (ocx + top_w, top_y + H * 0.005),
+           (ocx + bot_w, bot_y - H * 0.03), (ocx + bot_w * 0.86, bot_y),
+           (ocx - bot_w * 0.86, bot_y), (ocx - bot_w, bot_y - H * 0.03)]
+    mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(mask).polygon(pts, fill=255)
+    grad = _lot_vgrad(W, H, (168, 43, 32), (74, 14, 12))
+    body = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    body.paste(grad, (0, 0), mask)
+    # 漆面高光与小尘点
+    rng = random.Random(2026)
+    hl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(hl, "RGBA")
+    hd.rectangle([ocx - top_w * 0.86, top_y + H * 0.01, ocx - top_w * 0.48, bot_y - H * 0.04], fill=(255, 172, 112, 42))
+    hd.rectangle([ocx + top_w * 0.50, top_y + H * 0.02, ocx + top_w * 0.84, bot_y - H * 0.05], fill=(24, 2, 2, 64))
+    for _ in range(26):
+        gx = ocx + rng.uniform(-top_w * 0.82, top_w * 0.82)
+        gy0 = top_y + rng.uniform(0.02, 0.30) * (bot_y - top_y)
+        gy1 = bot_y - rng.uniform(0.04, 0.28) * (bot_y - top_y)
+        hd.line([(gx, gy0), (gx + rng.uniform(-4, 4), gy1)],
+                fill=(255, 168, 102, rng.randint(10, 28)) if rng.random() < 0.5 else (28, 3, 3, rng.randint(14, 36)),
+                width=max(1, int(W * 0.008)))
+    hl.putalpha(ImageChops.multiply(hl.getchannel("A"), mask))
+    body = Image.alpha_composite(body, hl)
+    canvas = Image.alpha_composite(canvas, body)
+    d = ImageDraw.Draw(canvas, "RGBA")
+    # 筒口厚金边
+    d.ellipse([ocx - orx, oy - ory, ocx + orx, oy + ory], outline=(244, 203, 116, 255),
+              width=max(4, int(W * 0.024)))
+    d.arc([ocx - orx * 0.93, oy - ory * 0.84, ocx + orx * 0.93, oy + ory * 0.86], 200, 340,
+          fill=(255, 238, 184, 215), width=max(1, int(W * 0.008)))
+    # 筒底金边
+    d.arc([ocx - bot_w, bot_y - H * 0.034, ocx + bot_w, bot_y + H * 0.010], 0, 180,
+          fill=(236, 188, 100, 240), width=max(3, int(W * 0.018)))
+    # 筒身暗金云纹
+    for rr, ay, a in ((0.235, 0.74, 68), (0.185, 0.80, 58), (0.130, 0.865, 48)):
+        d.arc([ocx - rr * W, H * (ay - 0.027), ocx + rr * W, H * (ay + 0.027)], 196, 344,
+              fill=(255, 220, 144, a), width=max(1, int(W * 0.007)))
+    # 单字印章
+    R = W * 0.062
+    scy = H * 0.775
+    d.ellipse([ocx - R, scy - R, ocx + R, scy + R], fill=(92, 20, 14, 195), outline=(250, 212, 132, 240),
+              width=max(1, int(W * 0.009)))
+    try:
+        sf = _lot_call_font(max(10, int(R * 1.42)))
+        d.text((ocx, scy + R * 0.02), str(seal or "道")[:1], font=sf, fill=(255, 226, 156, 255), anchor="mm")
+    except Exception:
+        pass
+    out = canvas.resize((w, h), Image.LANCZOS)
+    if len(_LOT_PIL_CACHE) > 300:
+        _LOT_PIL_CACHE.clear()
+    _LOT_PIL_CACHE[key] = out
+    return out
+
+
+# ---------------------------------------------------------------- 筊杯
+def _lot_jiao_cup(size, flat=True, bright=False):
+    """单个半月形木筊杯：flat=True 平面朝上（平），False 凸面朝上（凸）。"""
+    size = max(18, int(size))
+    key = ("lot_jiao_cup_v20", size, bool(flat), bool(bright))
+    if key in _LOT_PIL_CACHE:
+        return _LOT_PIL_CACHE[key]
+    S = 2
+    W = H = size * S
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    outer = Image.new("L", (W, H), 0)
+    inner = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(outer).ellipse([W * 0.07, H * 0.29, W * 0.93, H * 0.94], fill=255)
+    ImageDraw.Draw(inner).ellipse([W * 0.16, H * 0.04, W * 0.84, H * 0.76], fill=255)
+    mask = ImageChops.subtract(outer, inner)
+    try:
+        dilated = mask.filter(ImageFilter.MaxFilter(max(3, int(size * S * 0.05) | 1)))
+    except Exception:
+        dilated = mask
+    border = ImageChops.subtract(dilated, mask)
+    gold = Image.new("RGBA", (W, H), (245, 204, 124, 255))
+    canvas = Image.alpha_composite(canvas, Image.composite(gold, Image.new("RGBA", (W, H), (0, 0, 0, 0)), border))
+    if flat:
+        topc, botc = (214, 62, 42), (132, 27, 21)
+        if bright:
+            topc, botc = (236, 84, 56), (154, 35, 26)
+    else:
+        topc, botc = (174, 42, 31), (102, 20, 17)
+        if bright:
+            topc, botc = (198, 56, 38), (120, 25, 20)
+    grad = _lot_vgrad(W, H, topc, botc)
+    cup = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    cup.paste(grad, (0, 0), mask)
+    canvas = Image.alpha_composite(canvas, cup)
+    d = ImageDraw.Draw(canvas, "RGBA")
+    if flat:
+        # 平面：浅木芯 + 木纹弧
+        im = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(im).ellipse([W * 0.23, H * 0.46, W * 0.77, H * 0.81], fill=255)
+        im = ImageChops.multiply(im, mask)
+        wood = Image.new("RGBA", (W, H), (247, 218, 164, 238))
+        canvas = Image.alpha_composite(canvas, Image.composite(wood, Image.new("RGBA", (W, H), (0, 0, 0, 0)), im))
+        d = ImageDraw.Draw(canvas, "RGBA")
+        d.arc([W * 0.28, H * 0.51, W * 0.72, H * 0.84], 20, 160, fill=(160, 95, 46, 190), width=max(1, int(W * 0.022)))
+        d.arc([W * 0.36, H * 0.57, W * 0.64, H * 0.78], 20, 160, fill=(198, 140, 82, 140), width=max(1, int(W * 0.014)))
+        angle = 14
+    else:
+        # 凸面：更圆润的凸木背高光
+        d.arc([W * 0.18, H * 0.44, W * 0.82, H * 0.92], 22, 158, fill=(255, 190, 142, 160), width=max(1, int(W * 0.040)))
+        d.arc([W * 0.34, H * 0.62, W * 0.66, H * 0.90], 30, 150, fill=(84, 14, 12, 140), width=max(1, int(W * 0.020)))
+        angle = -12
+    canvas = canvas.rotate(angle, resample=Image.BICUBIC, expand=False)
+    out = canvas.resize((size, size), Image.LANCZOS)
+    if len(_LOT_PIL_CACHE) > 300:
+        _LOT_PIL_CACHE.clear()
+    _LOT_PIL_CACHE[key] = out
+    return out
+
+
+def render_lot_jiao_pair(width=112, height=64, flat_l=True, flat_r=False, off_l=(0, 0), off_r=(0, 0),
+                         ang_l=0.0, ang_r=0.0, bright=False, headroom=0):
+    """一对筊杯；off / ang 用来做抛掷、翻转、落地的动画；headroom 给抛起留上方空间。"""
+    w, h = max(48, int(width)), max(28, int(height))
+    hr = max(0, int(headroom))
+    size = min(h, max(22, w // 2 - 2))
+    canvas = Image.new("RGBA", (w, h + hr), (0, 0, 0, 0))
+    for flat, off, ang, side, br in ((flat_l, off_l, ang_l, 0, bright), (flat_r, off_r, ang_r, 1, bright)):
+        cup = _lot_jiao_cup(size, bool(flat), bool(br))
+        if abs(float(ang)) > 0.1:
+            cup = cup.rotate(float(ang), resample=Image.BICUBIC, expand=True)
+        px = (max(0, (w // 2 - size) // 2 + 1) if side == 0 else w // 2 + max(0, (w // 2 - size) // 2)) + int(round(off[0]))
+        py = hr + max(0, (h - size) // 2) + int(round(off[1]))
+        if px >= 0 and py >= 0:
+            canvas.alpha_composite(cup, (px, py))
+        else:
+            canvas.paste(cup, (px, py), cup)
+    return canvas
+
+
+# ---------------------------------------------------------------- 签片：背面 + 极简正面
+def _lot_slip_canvas(w, h, pad, top, bottom, seed_text):
+    """签片底：漆木/竹片渐变 + 阴影 + 细木纹；2 倍超采样。"""
+    S = 2
+    W, H = int(w) * S, int(h) * S
+    ps = max(1, int(pad)) * S
+    base = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    bx0, by0, bx1, by1 = ps, ps, W - ps, H - ps
+    cw, chh = bx1 - bx0, by1 - by0
+    rad = max(3, int(cw * 0.085))
+    # 透明舞台：不叠柔和投影，避免透明色键把半透明阴影压成黑边
+    grad = _lot_vgrad(W, H, top, bottom)
+    mask = _lot_round_mask((W, H), [bx0, by0, bx1, by1], rad)
+    card = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    card.paste(grad, (0, 0), mask)
+    rng = random.Random(int(hashlib.md5(str(seed_text).encode("utf-8")).hexdigest()[:8], 16))
+    tex = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tex, "RGBA")
+    for _ in range(max(28, cw // 3)):
+        x = rng.uniform(bx0 + cw * 0.04, bx1 - cw * 0.04)
+        y0 = rng.uniform(by0 + chh * 0.03, by1 - chh * 0.28)
+        y1 = min(by1 - chh * 0.02, y0 + rng.uniform(chh * 0.12, chh * 0.72))
+        a = rng.randint(9, 30)
+        col = (255, 248, 224, a) if rng.random() < 0.55 else (36, 14, 8, a)
+        td.line([(x, y0), (x + rng.uniform(-cw * 0.012, cw * 0.012), y1)], fill=col, width=max(1, int(S * rng.uniform(0.5, 1.4))))
+    for _ in range(18):
+        x = rng.uniform(bx0 + cw * 0.08, bx1 - cw * 0.08)
+        y = rng.uniform(by0 + chh * 0.07, by1 - chh * 0.07)
+        rr = max(1, int(cw * rng.uniform(0.005, 0.015)))
+        td.ellipse([x - rr, y - rr, x + rr, y + rr], fill=(255, 240, 208, rng.randint(10, 26)))
+    tex.putalpha(ImageChops.multiply(tex.getchannel("A"), mask))
+    card = Image.alpha_composite(card, tex)
+    return card, (W, H, ps, bx0, by0, bx1, by1, rad)
+
+
+def render_lot_slip_back(w, h, pad=LOT_CARD_PAD, seal="道", bright=False, deck_name=""):
+    """签背：窄竹签牌 + 红绳 + 双圈签谱印；只露签谱印记，不露签文。"""
+    w, h, pad = max(20, int(w)), max(30, int(h)), max(0, int(pad))
+    key = ("lot_slip_back_v20", w, h, pad, str(seal)[:1], bool(bright))
+    if key in _LOT_PIL_CACHE:
+        return _LOT_PIL_CACHE[key]
+    top_c, bot_c = ((244, 220, 170), (202, 158, 92)) if not bright else ((252, 232, 188), (220, 178, 112))
+    card, geo = _lot_slip_canvas(w, h, pad, top_c, bot_c, "lot_back_v20_" + str(seal))
+    W, H, ps, bx0, by0, bx1, by1, rad = geo
+    cw, chh = bx1 - bx0, by1 - by0
+    cx = (bx0 + bx1) / 2.0
+    d = ImageDraw.Draw(card, "RGBA")
+    # 外缘深木边 + 内侧淡金线
+    d.rounded_rectangle([bx0, by0, bx1, by1], radius=rad, outline=(86, 48, 20, 245), width=max(2, int(cw * 0.036)))
+    inset = max(2, int(cw * 0.065))
+    d.rounded_rectangle([bx0 + inset, by0 + inset, bx1 - inset, by1 - inset], radius=max(2, rad - inset),
+                        outline=(255, 237, 190, 135), width=max(1, int(cw * 0.016)))
+    # 顶部细红绳（两条极细斜线 + 一个小结，不分割签身）
+    cord_y = by0 + chh * 0.085
+    cord_col = (152, 30, 23, 235)
+    d.line([(bx0 + cw * 0.08, cord_y + chh * 0.012), (bx1 - cw * 0.08, cord_y - chh * 0.006)],
+           fill=cord_col, width=max(2, int(cw * 0.036)))
+    d.line([(bx0 + cw * 0.10, cord_y + chh * 0.028), (bx1 - cw * 0.10, cord_y + chh * 0.010)],
+           fill=(204, 65, 42, 230), width=max(1, int(cw * 0.022)))
+    kx, ky = cx + cw * 0.22, cord_y + chh * 0.018
+    kr = cw * 0.045
+    d.ellipse([kx - kr, ky - kr, kx + kr, ky + kr], fill=(184, 42, 31, 255), outline=(248, 208, 128, 230),
+              width=max(1, int(cw * 0.012)))
+    # 中央双圈签谱印
+    cy = by0 + chh * 0.52
+    R = cw * 0.29
+    d.ellipse([cx - R, cy - R, cx + R, cy + R], outline=(102, 56, 24, 155), width=max(2, int(cw * 0.022)))
+    R2 = R * 0.82
+    d.ellipse([cx - R2, cy - R2, cx + R2, cy + R2], outline=(255, 245, 214, 120), width=max(1, int(cw * 0.012)))
+    # 圈内单字
+    ch = str(seal or "道")[:1]
+    fs = int(R * 1.16)
+    f = _lot_call_font(fs)
+    off = max(1, int(cw * 0.012))
+    d.text((cx + off, cy + off + R * 0.04), ch, font=f, fill=(72, 34, 12, 160), anchor="mm")
+    d.text((cx, cy + R * 0.04), ch, font=f, fill=(118, 38, 20, 235), anchor="mm")
+    # 底部一个小云弧
+    d.arc([cx - cw * 0.17, by1 - chh * 0.135, cx + cw * 0.17, by1 - chh * 0.070], 200, 340,
+          fill=(112, 66, 28, 125), width=max(1, int(cw * 0.016)))
+    if bright:
+        ov = Image.new("RGBA", (W, H), (255, 244, 214, 26))
+        ov.putalpha(ImageChops.multiply(ov.getchannel("A"), _lot_round_mask((W, H), [bx0, by0, bx1, by1], rad)))
+        card = Image.alpha_composite(card, ov)
+    out = card.resize((w, h), Image.LANCZOS)
+    if len(_LOT_PIL_CACHE) > 300:
+        _LOT_PIL_CACHE.clear()
+    _LOT_PIL_CACHE[key] = out
+    return out
+
+
+def _lot_rank_palette(rank):
+    r = str(rank or "")
+    if any(k in r for k in ("上上", "大吉")):
+        return {"top": (158, 37, 27), "bot": (74, 13, 12), "edge": (46, 8, 8), "gold": (255, 222, 146),
+                "seal_bg": (246, 209, 126), "seal_fg": (116, 22, 16), "glow": (255, 196, 98)}
+    if any(k in r for k in ("上吉", "上签", "中上")):
+        return {"top": (152, 78, 28), "bot": (68, 27, 13), "edge": (42, 16, 9), "gold": (255, 225, 160),
+                "seal_bg": (248, 216, 142), "seal_fg": (104, 34, 14), "glow": (255, 190, 100)}
+    if any(k in r for k in ("中吉", "中平", "中签", "中下")):
+        top = (49, 96, 88) if "中吉" in r or "中平" in r else (58, 82, 92)
+        bot = (18, 44, 42) if "中吉" in r or "中平" in r else (22, 39, 46)
+        return {"top": top, "bot": bot, "edge": (10, 24, 23), "gold": (244, 223, 170),
+                "seal_bg": (231, 211, 166), "seal_fg": (24, 52, 48), "glow": (132, 204, 178)}
+    if any(k in r for k in ("下", "凶")):
+        return {"top": (67, 76, 95), "bot": (25, 30, 43), "edge": (12, 15, 22), "gold": (229, 220, 196),
+                "seal_bg": (216, 208, 188), "seal_fg": (38, 43, 58), "glow": (162, 176, 206)}
+    return {"top": (128, 62, 27), "bot": (54, 26, 15), "edge": (34, 16, 9), "gold": (255, 228, 168),
+            "seal_bg": (244, 214, 148), "seal_fg": (98, 36, 16), "glow": (255, 196, 110)}
+
+
+def render_lot_slip_front(sign, w, h, pad=LOT_CARD_PAD, variant=0):
+    """签面：只展示大字签等 + 小图标 + 签谱印章；不显示签号、签题、签诗。"""
+    sign = sign or {}
+    rank = str(sign.get("rank") or "吉签")[:4]
+    seal = str(sign.get("seal") or "道")[:1]
+    no = int(sign.get("no") or 0)
+    key = ("lot_slip_front_v20", rank, seal, int(no), w, h, pad, int(variant))
+    if key in _LOT_PIL_CACHE:
+        return _LOT_PIL_CACHE[key]
+    pal = _lot_rank_palette(rank)
+    card, geo = _lot_slip_canvas(w, h, pad, pal["top"], pal["bot"], f"lot_front_v20_{seal}_{rank}_{no}")
+    W, H, ps, bx0, by0, bx1, by1, rad = geo
+    cw, chh = bx1 - bx0, by1 - by0
+    cx = (bx0 + bx1) / 2.0
+    d = ImageDraw.Draw(card, "RGBA")
+    # 边缘：深色压边 + 金线
+    d.rounded_rectangle([bx0, by0, bx1, by1], radius=rad, outline=pal["edge"] + (245,),
+                        width=max(2, int(cw * 0.040)))
+    inset = max(2, int(cw * 0.070))
+    d.rounded_rectangle([bx0 + inset, by0 + inset, bx1 - inset, by1 - inset], radius=max(2, rad - inset),
+                        outline=pal["gold"] + (175,), width=max(1, int(cw * 0.016)))
+    # 角落淡纹
+    for fx, fy, aa in ((0.17, 0.14, 58), (0.83, 0.86, 52)):
+        px, py = bx0 + cw * fx, by0 + chh * fy
+        rr = cw * 0.075
+        d.arc([px - rr, py - rr, px + rr, py + rr], 195, 345, fill=pal["gold"] + (aa,), width=max(1, int(cw * 0.012)))
+        d.arc([px - rr * 0.60, py - rr * 0.60, px + rr * 0.60, py + rr * 0.60], 15, 165,
+              fill=pal["gold"] + (aa,), width=max(1, int(cw * 0.010)))
+    # 顶部小图标（随签等/签号轮换三种：云日 / 三签 / 双环）
+    kind = int(variant) % 3
+    _lot_card_icon(d, cx, by0 + chh * 0.145, cw * 0.145, pal["gold"], 178, kind, max(2, int(cw * 0.013)))
+    # 大字签等：只显示「上上签」「中平签」「上吉签」这类；楷体、留足左右呼吸感
+    n = max(1, len(rank))
+    fs = int(cw * (0.345 if n <= 2 else (0.280 if n == 3 else 0.222)))
+    font = _lot_rank_font(fs)
+    cy = by0 + chh * 0.475
+    off = max(1, int(cw * 0.008))
+    # 极淡暗影 + 亮金字，笔画不堆叠
+    d.text((cx + off, cy + off), rank, font=font, fill=pal["edge"] + (105,), anchor="mm")
+    d.text((cx, cy), rank, font=font, fill=pal["gold"] + (255,), anchor="mm")
+    # 字下一条短金线与三颗小点（极简装饰，无文字）
+    ly = by0 + chh * 0.640
+    d.line([(cx - cw * 0.175, ly), (cx + cw * 0.175, ly)], fill=pal["gold"] + (130,), width=max(1, int(cw * 0.010)))
+    for j in (-1, 0, 1):
+        px = cx + j * cw * 0.065
+        rr = max(1, int(cw * 0.010))
+        d.ellipse([px - rr, ly - rr, px + rr, ly + rr], fill=pal["gold"] + (180,))
+    # 底部签谱印章（只一个单字）
+    seal_side = cw * 0.195
+    sx1 = cx + seal_side / 2.0
+    sx0 = sx1 - seal_side
+    sy1 = by1 - chh * 0.060
+    sy0 = sy1 - seal_side
+    d.rounded_rectangle([sx0, sy0, sx1, sy1], radius=max(2, int(seal_side * 0.16)),
+                        fill=pal["seal_bg"] + (242,), outline=pal["gold"] + (225,),
+                        width=max(1, int(cw * 0.012)))
+    sf = int(seal_side * 0.64)
+    d.text(((sx0 + sx1) / 2.0, (sy0 + sy1) / 2.0 + seal_side * 0.02), seal, font=_lot_call_font(sf),
+           fill=pal["seal_fg"] + (250,), anchor="mm")
+    # 高光斜带（很淡）
+    hl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(hl).polygon([(bx0, by0 + chh * 0.10), (bx0 + cw * 0.36, by0), (bx0 + cw * 0.60, by0),
+                                (bx0, by0 + chh * 0.42)], fill=(255, 244, 214, 24))
+    hl.putalpha(ImageChops.multiply(hl.getchannel("A"), _lot_round_mask((W, H), [bx0, by0, bx1, by1], rad)))
+    card = Image.alpha_composite(card, hl)
+    out = card.resize((w, h), Image.LANCZOS)
+    if len(_LOT_PIL_CACHE) > 300:
+        _LOT_PIL_CACHE.clear()
+    _LOT_PIL_CACHE[key] = out
+    return out
+
+
+def lot_slip_variant(sign):
+    txt = f"{sign.get('deck_id', '')}|{sign.get('no', 0)}|{sign.get('rank', '')}"
+    return int(hashlib.md5(txt.encode("utf-8")).hexdigest()[:8], 16) % 3
+
+
+# ---------------------------------------------------------------- 三张签背布局
+def _lot_three_layout(out_w, out_h, card_w, card_h):
+    gap = int(round(card_w * 0.26))
+    xs = [out_w / 2.0 + (i - 1) * (card_w + gap) for i in range(3)]
+    ys = [out_h * 0.5 + (10 if i == 1 else 4) for i in range(3)]
+    return xs, ys
+
+
+def render_lot_three_stage(out_w, out_h, card_w, card_h, pad, seals, active=-1, tilt=0.0):
+    """三张签背：竹签牌错落排开；悬停的签牌抬起、变亮，整张签牌（含印记）一起倾斜。"""
+    out_w, out_h = max(120, int(out_w)), max(90, int(out_h))
+    key = ("lot_three_v20", out_w, out_h, card_w, card_h, pad, tuple(seals), int(active), round(float(tilt), 1))
+    if key in _LOT_PIL_CACHE:
+        return _LOT_PIL_CACHE[key]
+    S = 2
+    W, H = out_w * S, out_h * S
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    xs, ys = _lot_three_layout(out_w, out_h, card_w, card_h)
+    idxs = [i for i in range(3) if i != active] + ([active] if 0 <= active < 3 else [])
+    for z, i in enumerate(idxs):
+        seal = seals[i] if i < len(seals) else "道"
+        br = (i == active)
+        c2 = render_lot_slip_back(card_w * 2, card_h * 2, pad * 2, seal, bright=br)
+        ang = (-5.0 if i == 0 else (5.0 if i == 2 else 0.0)) + (tilt * 0.35)
+        if br:
+            ang += (-2.0 if i == 0 else (2.0 if i == 2 else 0.0))
+        rot = _lot_rot(c2, ang)
+        # 透明舞台：不叠柔和投影（透明色键会把半透明阴影压成黑块）
+        px = int(round(xs[i] * S - rot.width / 2.0))
+        py = int(round(ys[i] * S - rot.height / 2.0 - (10 if br else 0) * S / 2.0))
+        canvas.alpha_composite(rot, (max(0, px), max(0, py))) if px >= 0 and py >= 0 else canvas.paste(rot, (px, py), rot)
+    out = canvas.resize((out_w, out_h), Image.LANCZOS)
+    _LOT_PIL_CACHE[key] = out
+    return out
+
+
+def _lot_three_hit_rects(out_w, out_h, card_w, card_h):
+    xs, ys = _lot_three_layout(out_w, out_h, card_w, card_h)
+    rects = []
+    for i in range(3):
+        rects.append((("pick", i), (int(xs[i] - card_w * 0.50), int(ys[i] - card_h * 0.53),
+                                    int(xs[i] + card_w * 0.50), int(ys[i] + card_h * 0.53))))
+    return rects
+
+
+# ---------------------------------------------------------------- 选问事类型（首次显示「今日首签」图签）
+def _lot_draw_first_badge(d, x0, y0, x1, y1, date_text, deck_label):
+    """今日首签图签：一张竖长的首签卡，含抽象签筒/竹签/筊杯与日期。"""
+    cw, chh = x1 - x0, y1 - y0
+    cx = (x0 + x1) / 2.0
+    # 外框与底
+    d.rounded_rectangle([x0, y0, x1, y1], radius=max(6, int(cw * 0.10)),
+                        fill=(112, 24, 18, 255), outline=(248, 208, 126, 255), width=max(2, int(cw * 0.024)))
+    d.rounded_rectangle([x0 + cw * 0.055, y0 + chh * 0.035, x1 - cw * 0.055, y1 - chh * 0.035],
+                        radius=max(4, int(cw * 0.075)), outline=(255, 229, 166, 130), width=max(1, int(cw * 0.012)))
+    # 顶部小字 + 大标题「今日首签」（竖排）
+    f_top = _lot_font(max(8, int(cw * 0.095)), bold=True)
+    d.text((cx, y0 + chh * 0.105), "FIRST DRAW", font=_lot_font(max(6, int(cw * 0.07))),
+           fill=(255, 219, 148, 150), anchor="mm")
+    # 抽象器物图标：三支扇形竹签 + 金漆签筒 + 小月牙
+    iy = y0 + chh * 0.315
+    R = cw * 0.27
+    mouth_y = iy + chh * 0.045
+    tube_w, tube_h = cw * 0.42, chh * 0.145
+    for a_deg, Lf in ((-23.0, 0.86), (23.0, 0.86), (0.0, 1.06)):
+        a = math.radians(a_deg)
+        ux, uy = math.sin(a), -math.cos(a)
+        px_, py_ = math.cos(a), math.sin(a)
+        bx, by = cx, mouth_y + chh * 0.015
+        tx_, ty_ = bx + ux * R * Lf * 1.25, by + uy * R * Lf * 1.25
+        hw = cw * 0.038
+        poly = [(bx - px_ * hw, by - py_ * hw), (bx + px_ * hw, by + py_ * hw),
+                (tx_ + px_ * hw, ty_ + py_ * hw), (tx_ - px_ * hw, ty_ - py_ * hw)]
+        d.polygon(poly, fill=(241, 219, 172, 255), outline=(72, 36, 14, 255))
+        d.line(poly + [poly[0]], fill=(72, 36, 14, 255), width=max(2, int(cw * 0.014)))
+        # 签头一道很细的朱砂刻线
+        lx0, ly0 = tx_ - ux * hw * 1.6 - px_ * hw * 0.75, ty_ - uy * hw * 1.6 - py_ * hw * 0.75
+        lx1, ly1 = tx_ - ux * hw * 1.6 + px_ * hw * 0.75, ty_ - uy * hw * 1.6 + py_ * hw * 0.75
+        d.line([(lx0, ly0), (lx1, ly1)], fill=(170, 42, 30, 235), width=max(2, int(cw * 0.012)))
+    # 金漆签筒：黑口内壁 + 金边 + 筒身
+    d.ellipse([cx - tube_w / 2, mouth_y - tube_h * 0.42, cx + tube_w / 2, mouth_y + tube_h * 0.40],
+              fill=(54, 20, 12, 255), outline=(255, 228, 162, 255), width=max(2, int(cw * 0.018)))
+    d.rounded_rectangle([cx - tube_w / 2, mouth_y - tube_h * 0.02, cx + tube_w / 2, mouth_y + tube_h * 1.08],
+                        radius=max(2, int(tube_w * 0.22)), fill=(212, 146, 62, 255),
+                        outline=(72, 32, 12, 255), width=max(1, int(cw * 0.014)))
+    d.arc([cx - tube_w * 0.38, mouth_y + tube_h * 0.10, cx + tube_w * 0.38, mouth_y + tube_h * 0.96],
+          20, 160, fill=(255, 218, 140, 190), width=max(1, int(cw * 0.012)))
+    # 小筊杯月牙
+    d.arc([cx + R * 0.64, mouth_y + R * 0.30, cx + R * 1.12, mouth_y + R * 0.78], 10, 170,
+          fill=(255, 231, 168, 255), width=max(2, int(cw * 0.026)))
+    # 竖排「今日首签」
+    fs = int(cw * 0.235)
+    f = _lot_call_font(fs)
+    chars = "今日首签"
+    y_start = y0 + chh * 0.48
+    step = chh * 0.105
+    for i, ch in enumerate(chars):
+        cy = y_start + i * step
+        d.text((cx + max(1, int(cw * 0.012)), cy + max(1, int(cw * 0.012))), ch, font=f, fill=(52, 8, 6, 180), anchor="mm")
+        d.text((cx, cy), ch, font=f, fill=(255, 224, 151, 255), anchor="mm")
+    # 底部日期小字 + 小红印
+    try:
+        f2 = _lot_font(max(7, int(cw * 0.078)), bold=True)
+        d.text((cx, y1 - chh * 0.085), str(date_text or "")[:10], font=f2, fill=(255, 228, 168, 185), anchor="mm")
+    except Exception:
+        pass
+    return
+
+
+def render_lot_category_stage(w, h, first_today=True, count=0, limit=3, deck_label="", style_label="", date_text=""):
+    """选择所问何事：首次抽签时左侧显示「今日首签」图签；以后显示今日第几次与剩余次数。"""
+    w, h = max(340, int(w)), max(210, int(h))
+    key = ("lot_cat_stage_v20", w, h, bool(first_today), int(count), int(limit), deck_label, style_label, date_text)
+    if key in _LOT_PIL_CACHE:
+        return _LOT_PIL_CACHE[key], _lot_category_rects(w, h)
+    S = 2
+    W, H = w * S, h * S
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    # 主面板阴影
+    bx0, by0, bx1, by1 = int(W * 0.018), int(H * 0.045), int(W * 0.982), int(H * 0.955)
+    rad = int(W * 0.032)
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([bx0, by0 + H * 0.025, bx1, by1 + H * 0.025], radius=rad, fill=(0, 0, 0, 128))
+    try:
+        sh = sh.filter(ImageFilter.GaussianBlur(max(3, int(W * 0.014))))
+    except Exception:
+        pass
+    canvas = Image.alpha_composite(canvas, sh)
+    grad = _lot_vgrad(W, H, (46, 27, 21), (22, 14, 12))
+    mask = _lot_round_mask((W, H), [bx0, by0, bx1, by1], rad)
+    panel = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    panel.paste(grad, (0, 0), mask)
+    d = ImageDraw.Draw(panel, "RGBA")
+    d.rounded_rectangle([bx0, by0, bx1, by1], radius=rad, outline=(203, 160, 88, 235), width=max(2, int(W * 0.004)))
+    inset = max(2, int(W * 0.006))
+    d.rounded_rectangle([bx0 + inset, by0 + inset, bx1 - inset, by1 - inset], radius=max(2, rad - inset),
+                        outline=(255, 228, 166, 72), width=max(1, int(W * 0.0015)))
+    # 顶部淡金云纹
+    for k in range(3):
+        yy = by0 + H * (0.12 + k * 0.07)
+        d.arc([bx0 + W * 0.36, yy - H * 0.05, bx0 + W * 0.64, yy + H * 0.05], 200, 340,
+              fill=(255, 222, 150, 20), width=max(1, int(W * 0.003)))
+    # 左侧首签图签 / 次数牌
+    lx0, ly0, lx1, ly1 = bx0 + W * 0.030, by0 + H * 0.085, bx0 + W * 0.285, by1 - H * 0.095
+    if first_today:
+        _lot_draw_first_badge(d, lx0, ly0, lx1, ly1, date_text, deck_label)
+    else:
+        d.rounded_rectangle([lx0, ly0, lx1, ly1], radius=max(6, int((lx1 - lx0) * 0.10)),
+                            fill=(42, 25, 19, 240), outline=(220, 180, 108, 200), width=max(2, int(W * 0.003)))
+        lcx = (lx0 + lx1) / 2.0
+        lw = lx1 - lx0
+        d.text((lcx, ly0 + (ly1 - ly0) * 0.16), "今日抽签", font=_lot_font(max(9, int(lw * 0.105)), bold=True),
+               fill=(255, 220, 150, 200), anchor="mm")
+        nth = int(count) + 1
+        d.text((lcx, ly0 + (ly1 - ly0) * 0.385), f"第{nth}次", font=_lot_call_font(int(lw * 0.36)),
+               fill=(255, 228, 162, 255), anchor="mm")
+        d.text((lcx, ly0 + (ly1 - ly0) * 0.555), f"每日限 {limit} 次", font=_lot_font(max(8, int(lw * 0.095)), bold=True),
+               fill=(232, 210, 174, 215), anchor="mm")
+        d.line([(lx0 + lw * 0.18, ly0 + (ly1 - ly0) * 0.64), (lx1 - lw * 0.18, ly0 + (ly1 - ly0) * 0.64)],
+               fill=(235, 198, 126, 120), width=max(1, int(W * 0.002)))
+        d.text((lcx, ly0 + (ly1 - ly0) * 0.735), "心静 · 默念所问", font=_lot_font(max(7, int(lw * 0.085))),
+               fill=(220, 202, 172, 175), anchor="mm")
+        R = lw * 0.115
+        d.ellipse([lcx - R, ly1 - (ly1 - ly0) * 0.13 - R, lcx + R, ly1 - (ly1 - ly0) * 0.13 + R],
+                  outline=(232, 190, 110, 175), width=max(1, int(W * 0.002)))
+        d.text((lcx, ly1 - (ly1 - ly0) * 0.13), "签", font=_lot_call_font(int(R * 1.15)),
+               fill=(255, 224, 152, 220), anchor="mm")
+    # 右侧标题
+    rx0 = bx0 + W * 0.325
+    rx1 = bx1 - W * 0.035
+    d.text((rx0, by0 + H * 0.135), "所问何事", font=_lot_call_font(int(W * 0.060)),
+           fill=(255, 228, 164, 255), anchor="lm")
+    d.text((rx0 + W * 0.232, by0 + H * 0.145), "心有所问，点选即抽", font=_lot_font(max(8, int(W * 0.0195))),
+           fill=(216, 197, 166, 205), anchor="lm")
+    # 8 个类型按钮：2 列 × 4 行（与 _lot_category_geom 共用坐标）
+    cats = LOT_DRAW_CATS
+    g = _lot_category_geom(W, H)   # 2 倍画布坐标
+    rx0, rx1, top0 = g["rx0"], g["rx1"], g["top0"]
+    chip_w, chip_h, gapx, gapy = g["chip_w"], g["chip_h"], g["gapx"], g["gapy"]
+    for i, (ck, cn) in enumerate(cats):
+        col, row = i % 2, i // 2
+        x0 = rx0 + col * (chip_w + gapx)
+        y0 = top0 + row * (chip_h + gapy)
+        x1, y1 = x0 + chip_w, y0 + chip_h
+        d.rounded_rectangle([x0, y0, x1, y1], radius=max(4, int(chip_h * 0.30)),
+                            fill=(74, 40, 29, 220), outline=(212, 174, 106, 160), width=max(1, int(W * 0.0022)))
+        # 左侧小金色菱点 + 类别字 + 右侧小签箭
+        cx0, cy0 = x0 + chip_h * 0.40, (y0 + y1) / 2.0
+        rr = chip_h * 0.085
+        d.polygon([(cx0, cy0 - rr), (cx0 + rr, cy0), (cx0, cy0 + rr), (cx0 - rr, cy0)], fill=(242, 202, 124, 225))
+        d.text((x0 + chip_w * 0.27, cy0), cn, font=_lot_font(max(10, int(chip_h * 0.42)), bold=True),
+               fill=(255, 236, 198, 255), anchor="lm")
+        # 小箭头（细线）
+        ax = x1 - chip_h * 0.42
+        d.line([(ax - chip_h * 0.14, cy0), (ax + chip_h * 0.12, cy0)], fill=(236, 200, 132, 160),
+               width=max(1, int(W * 0.002)))
+        d.line([(ax + chip_h * 0.02, cy0 - chip_h * 0.11), (ax + chip_h * 0.13, cy0),
+                (ax + chip_h * 0.02, cy0 + chip_h * 0.11)], fill=(236, 200, 132, 160), width=max(1, int(W * 0.002)))
+    # 底部提示：今日第几次 + 当前签谱与方式（小字，只作确认，不是设置）
+    if first_today:
+        line1 = "今日第 1 次抽签  ·  今日首签，心诚则灵"
+    else:
+        left = max(0, int(limit) - int(count))
+        line1 = f"即将进行今日第 {int(count) + 1} 次抽签  ·  还可抽 {left} 次"
+    d.text((rx0, g["footer1_y"]), line1, font=_lot_font(max(9, int(W * 0.0225)), bold=True),
+           fill=(255, 221, 153, 230), anchor="lm")
+    summary = f"签谱：{deck_label}  ·  方式：{style_label}"
+    # 截断过长签谱行
+    if len(summary) > 34:
+        summary = summary[:33] + "…"
+    d.text((rx0, g["footer2_y"]), summary, font=_lot_font(max(8, int(W * 0.0185))),
+           fill=(205, 190, 166, 190), anchor="lm")
+    canvas = Image.alpha_composite(canvas, panel)
+    out = canvas.resize((w, h), Image.LANCZOS)
+    if len(_LOT_PIL_CACHE) > 300:
+        _LOT_PIL_CACHE.clear()
+    _LOT_PIL_CACHE[key] = out
+    return out, _lot_category_rects(w, h)
+
+
+def _lot_category_geom(w, h):
+    bx0, by0, bx1, by1 = w * 0.018, h * 0.045, w * 0.982, h * 0.955
+    rx0 = bx0 + w * 0.325
+    rx1 = bx1 - w * 0.035
+    gapx, gapy = w * 0.020, h * 0.028
+    chip_w = (rx1 - rx0 - gapx) / 2.0
+    chip_h = max(24.0, h * 0.106)
+    top0 = by0 + h * 0.220
+    return {"bx0": bx0, "by0": by0, "bx1": bx1, "by1": by1, "rx0": rx0, "rx1": rx1,
+            "gapx": gapx, "gapy": gapy, "chip_w": chip_w, "chip_h": chip_h, "top0": top0,
+            "footer1_y": by1 - h * 0.092, "footer2_y": by1 - h * 0.030}
+
+
+def _lot_category_rects(w, h):
+    """与 render_lot_category_stage 对应的点击区域（标签坐标）。"""
+    g = _lot_category_geom(w, h)
+    rects = []
+    for i, (ck, cn) in enumerate(LOT_DRAW_CATS):
+        col, row = i % 2, i // 2
+        x0 = g["rx0"] + col * (g["chip_w"] + g["gapx"])
+        y0 = g["top0"] + row * (g["chip_h"] + g["gapy"])
+        rects.append((("cat", ck), (int(x0), int(y0), int(x0 + g["chip_w"]), int(y0 + g["chip_h"]))))
+    return rects
+
+
+def render_lot_limit_card(w, h, count=0, limit=3, date_text=""):
+    """今日次数用完提示。"""
+    w, h = max(300, int(w)), max(140, int(h))
+    key = ("lot_limit_card_v20", w, h, int(count), int(limit))
+    if key in _LOT_PIL_CACHE:
+        return _LOT_PIL_CACHE[key], _lot_limit_rects(w, h)
+    S = 2
+    W, H = w * S, h * S
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    bx0, by0, bx1, by1 = W * 0.035, H * 0.07, W * 0.965, H * 0.93
+    rad = int(W * 0.045)
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([bx0, by0 + H * 0.035, bx1, by1 + H * 0.035], radius=rad, fill=(0, 0, 0, 130))
+    try:
+        sh = sh.filter(ImageFilter.GaussianBlur(max(3, int(W * 0.02))))
+    except Exception:
+        pass
+    canvas = Image.alpha_composite(canvas, sh)
+    grad = _lot_vgrad(W, H, (48, 28, 22), (22, 14, 12))
+    mask = _lot_round_mask((W, H), [bx0, by0, bx1, by1], rad)
+    panel = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    panel.paste(grad, (0, 0), mask)
+    d = ImageDraw.Draw(panel, "RGBA")
+    d.rounded_rectangle([bx0, by0, bx1, by1], radius=rad, outline=(208, 168, 96, 230), width=max(2, int(W * 0.005)))
+    cx = W / 2.0
+    d.text((cx, by0 + H * 0.175), "今日签已抽完", font=_lot_call_font(int(W * 0.064)),
+           fill=(255, 226, 158, 255), anchor="mm")
+    d.text((cx, by0 + H * 0.405), f"今日已抽 {int(count)} / {int(limit)} 次 · 明天再来", font=_lot_font(max(9, int(W * 0.027)), bold=True),
+           fill=(235, 216, 186, 225), anchor="mm")
+    d.text((cx, by0 + H * 0.565), "点下方或左侧「今日事」回看今天的签", font=_lot_font(max(8, int(W * 0.022))),
+           fill=(205, 190, 166, 190), anchor="mm")
+    # 「今日事」按钮
+    btn_w, btn_h = W * 0.36, H * 0.15
+    bx = cx - btn_w / 2.0; by = by1 - H * 0.055 - btn_h
+    d.rounded_rectangle([bx, by, bx + btn_w, by + btn_h], radius=max(4, int(btn_h * 0.35)),
+                        fill=(96, 42, 27, 240), outline=(242, 202, 128, 235), width=max(1, int(W * 0.004)))
+    d.text((cx, by + btn_h / 2.0), "今日事  ›", font=_lot_font(max(9, int(W * 0.028)), bold=True),
+           fill=(255, 230, 172, 255), anchor="mm")
+    canvas = Image.alpha_composite(canvas, panel)
+    out = canvas.resize((w, h), Image.LANCZOS)
+    _LOT_PIL_CACHE[key] = out
+    return out, _lot_limit_rects(w, h)
+
+
+def _lot_limit_rects(w, h):
+    bx0, by0, bx1, by1 = w * 0.035, h * 0.07, w * 0.965, h * 0.93
+    cx = w / 2.0
+    btn_w, btn_h = w * 0.36, h * 0.15
+    bx = cx - btn_w / 2.0
+    by = by1 - h * 0.055 - btn_h
+    return [(("limit_today", None), (int(bx), int(by), int(bx + btn_w), int(by + btn_h)))]
+
+
+# ---------------------------------------------------------------- 签面翻面 / 结果舞台
+def _lot_flip_card(back2, front2, progress, flip_dir=1):
+    """按进度返回翻转中的签片（2 倍图）：0→0.5 背面收窄，0.5→1 正面展开；方向可变。"""
+    p = max(0.0, min(1.0, float(progress)))
+    if p < 0.5:
+        src = back2
+        sx = max(0.035, math.cos(p * math.pi))
+    else:
+        src = front2
+        sx = max(0.035, abs(math.cos(p * math.pi)))
+    w, h = src.size
+    new_w = max(4, int(round(w * sx)))
+    im = src.resize((new_w, h), Image.LANCZOS)
+    # 侧边一条很细的金边，像签牌转过去时露出的厚度
+    if sx < 0.28:
+        d = ImageDraw.Draw(im, "RGBA")
+        d.line([(new_w - 1, h * 0.08), (new_w - 1, h * 0.92)], fill=(255, 220, 150, 170), width=max(1, int(h * 0.008)))
+    return im
+
+
+def _lot_result_layout(out_w, out_h):
+    """返回结果舞台上卡面中心、查看解释按钮与 × 的区域（像素坐标）。"""
+    card_cy = out_h * 0.355
+    view_w, view_h = out_w * 0.60, max(24, out_h * 0.100)
+    view_x = (out_w - view_w) / 2.0
+    view_y = out_h * 0.770
+    xr = max(8, out_w * 0.072)
+    xcx, xcy = out_w - xr - 3, xr + 3
+    return {
+        "card_center": (out_w / 2.0, card_cy),
+        "view": (int(view_x), int(view_y), int(view_x + view_w), int(view_y + view_h)),
+        "x": (int(xcx - xr), int(xcy - xr), int(xcx + xr), int(xcy + xr)),
+        "footer_y": out_h * 0.722,
+    }
+
+
+def render_lot_result_stage(out_w, out_h, card2, angle=0.0, ready=True, count=0, limit=3, seal="道",
+                           glow=0.0, footer_text="", card_key=""):
+    """结果舞台：整张签片（含文字、图标）一起倾斜；未点「查看解释」前只露签等、图标、印章。"""
+    out_w, out_h = max(120, int(out_w)), max(200, int(out_h))
+    key = ("lot_result_stage_v21", out_w, out_h, str(card_key), round(float(angle), 1), bool(ready),
+           int(count), int(limit), str(seal)[:1], round(float(glow), 1), footer_text)
+    if key in _LOT_PIL_CACHE:
+        return _LOT_PIL_CACHE[key], _lot_result_rects(out_w, out_h)
+    S = 2
+    W, H = out_w * S, out_h * S
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    lay = _lot_result_layout(out_w, out_h)
+    ccx, ccy = lay["card_center"][0] * S, lay["card_center"][1] * S
+    # 结果舞台是透明抠图窗（Windows -transparentcolor 只认单一颜色键）：
+    # 不叠加半透明柔光/落影，否则在桌面上会显出一圈黑色块；让签牌干净地浮在壁纸上。
+    rot = _lot_rot(card2, angle)
+    px = int(round(ccx - rot.width / 2.0))
+    py = int(round(ccy - rot.height / 2.0))
+    canvas.alpha_composite(rot, (max(0, px), max(0, py))) if px >= 0 and py >= 0 else canvas.paste(rot, (px, py), rot)
+    d = ImageDraw.Draw(canvas, "RGBA")
+    if ready:
+        # 右上角 ×
+        xr = lay["x"]
+        xcx, xcy = (xr[0] + xr[2]) / 2.0 * S, (xr[1] + xr[3]) / 2.0 * S
+        rr = (xr[2] - xr[0]) / 2.0 * S
+        d.ellipse([xcx - rr, xcy - rr, xcx + rr, xcy + rr], fill=(42, 26, 20, 205), outline=(206, 168, 104, 200),
+                  width=max(1, int(W * 0.004)))
+        xl = rr * 0.38
+        d.line([(xcx - xl, xcy - xl), (xcx + xl, xcy + xl)], fill=(255, 224, 160, 220), width=max(2, int(W * 0.006)))
+        d.line([(xcx - xl, xcy + xl), (xcx + xl, xcy - xl)], fill=(255, 224, 160, 220), width=max(2, int(W * 0.006)))
+        # 今日第几次：加一枚深漆金边小牌，和「查看解释」按钮同一套质感，避免字直接浮在壁纸上发虚
+        ftxt = footer_text or f"今日第 {int(count)} 次 / 共 {int(limit)} 次"
+        f_font = _lot_font(max(9, int(W * 0.070)), bold=True)
+        f_cy = lay["footer_y"] * S
+        try:
+            fbb = d.textbbox((W / 2.0, f_cy), ftxt, font=f_font, anchor="mm")
+        except Exception:
+            fbb = (W / 2.0 - len(ftxt) * W * 0.035, f_cy - W * 0.035, W / 2.0 + len(ftxt) * W * 0.035, f_cy + W * 0.035)
+        fpadx = max(10, int(W * 0.030))
+        fpady = max(4, int(W * 0.009))
+        fb_x0 = max(S * 4, fbb[0] - fpadx)
+        fb_x1 = min(W - S * 4, fbb[2] + fpadx)
+        fb_y0 = fbb[1] - fpady
+        fb_y1 = min(fbb[3] + fpady, lay["view"][1] * S - 5)
+        frad = max(4, int((fb_y1 - fb_y0) * 0.34))
+        d.rounded_rectangle([fb_x0, fb_y0, fb_x1, fb_y1], radius=frad,
+                            fill=(42, 26, 20, 238), outline=(220, 182, 112, 228),
+                            width=max(1, int(W * 0.004)))
+        d.text((W / 2.0, f_cy), ftxt, font=f_font, fill=(255, 232, 184, 252), anchor="mm")
+        # 查看解释按钮
+        v = lay["view"]
+        vx0, vy0, vx1, vy1 = v[0] * S, v[1] * S, v[2] * S, v[3] * S
+        vrad = max(4, int((vy1 - vy0) * 0.45))
+        d.rounded_rectangle([vx0, vy0, vx1, vy1], radius=vrad, fill=(94, 40, 27, 242),
+                            outline=(242, 204, 130, 235), width=max(1, int(W * 0.005)))
+        d.text(((vx0 + vx1) / 2.0, (vy0 + vy1) / 2.0), "查看解释  ›", font=_lot_font(max(9, int(W * 0.068)), bold=True),
+               fill=(255, 232, 176, 255), anchor="mm")
+    out = canvas.resize((out_w, out_h), Image.LANCZOS)
+    if len(_LOT_PIL_CACHE) > 300:
+        _LOT_PIL_CACHE.clear()
+    _LOT_PIL_CACHE[key] = out
+    return out, _lot_result_rects(out_w, out_h)
+
+
+def _lot_result_rects(out_w, out_h):
+    lay = _lot_result_layout(out_w, out_h)
+    return [(("view", None), lay["view"]), (("x", None), lay["x"])]
+
+
+# ---------------------------------------------------------------- 掷筊舞台（签背 + 筊杯 + 状态文字）
+def render_lot_jiao_stage(out_w, out_h, seal="道", flat_l=True, flat_r=False, off_l=(0.0, 0.0), off_r=(0.0, 0.0),
+                          ang_l=0.0, ang_r=0.0, status="掷筊请示", hint="心诚默念所问，点下方筊杯",
+                          bright=False, card_state="back", front_sign=None, footer_text=""):
+    """掷筊问签舞台：上方签背（可选翻面），下方一对木筊杯；返回 (图, 点击区域列表)。"""
+    out_w, out_h = max(120, int(out_w)), max(200, int(out_h))
+    key = ("lot_jiao_stage_v20", out_w, out_h, str(seal)[:1], bool(flat_l), bool(flat_r),
+           round(float(off_l[0]), 1), round(float(off_l[1]), 1), round(float(off_r[0]), 1), round(float(off_r[1]), 1),
+           round(float(ang_l), 1), round(float(ang_r), 1), status, hint, bool(bright), card_state,
+           (front_sign or {}).get("rank", ""), footer_text)
+    if key in _LOT_PIL_CACHE:
+        return _LOT_PIL_CACHE[key], _lot_jiao_stage_rects(out_w, out_h)
+    S = 2
+    W, H = out_w * S, out_h * S
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    # 圆角暗漆面板（让整块舞台更稳，不像悬浮碎片）
+    bx0, by0, bx1, by1 = W * 0.045, H * 0.035, W * 0.955, H * 0.965
+    rad = int(W * 0.07)
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([bx0, by0 + H * 0.022, bx1, by1 + H * 0.022], radius=rad, fill=(0, 0, 0, 125))
+    try:
+        sh = sh.filter(ImageFilter.GaussianBlur(max(3, int(W * 0.025))))
+    except Exception:
+        pass
+    canvas = Image.alpha_composite(canvas, sh)
+    grad = _lot_vgrad(W, H, (48, 28, 21), (21, 14, 12))
+    mask = _lot_round_mask((W, H), [bx0, by0, bx1, by1], rad)
+    panel = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    panel.paste(grad, (0, 0), mask)
+    d = ImageDraw.Draw(panel, "RGBA")
+    d.rounded_rectangle([bx0, by0, bx1, by1], radius=rad, outline=(208, 168, 96, 235), width=max(2, int(W * 0.005)))
+    inset = max(2, int(W * 0.012))
+    d.rounded_rectangle([bx0 + inset, by0 + inset, bx1 - inset, by1 - inset], radius=max(2, rad - inset),
+                        outline=(255, 228, 166, 66), width=max(1, int(W * 0.002)))
+    cx = W / 2.0
+    # 顶部标题
+    d.text((cx, by0 + H * 0.064), "掷 筊 问 签", font=_lot_font(max(10, int(W * 0.072)), bold=True),
+           fill=(255, 226, 160, 245), anchor="mm")
+    # 签背 / 翻面
+    card_w = int(W * 0.305)
+    card_h = int(round(card_w * (LOT_CARD_H / float(LOT_CARD_W))))
+    pad = max(4, int(card_w * 0.09))
+    if card_state == "front" and front_sign:
+        card = render_lot_slip_front(front_sign, card_w, card_h, pad, lot_slip_variant(front_sign))
+    else:
+        card = render_lot_slip_back(card_w, card_h, pad, seal, False)
+    rot = _lot_rot(card, -2.5 if not bright else 2.0)
+    ccy = by0 + H * 0.325
+    sh2 = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(sh2).ellipse([cx - card_w * 0.30, ccy + card_h * 0.25, cx + card_w * 0.30, ccy + card_h * 0.37],
+                                fill=(0, 0, 0, 100))
+    try:
+        sh2 = sh2.filter(ImageFilter.GaussianBlur(max(3, int(W * 0.028))))
+    except Exception:
+        pass
+    panel = Image.alpha_composite(panel, sh2)
+    panel.alpha_composite(rot, (int(cx - rot.width / 2.0), int(ccy - rot.height / 2.0))) if int(cx - rot.width / 2.0) >= 0 else panel.paste(rot, (int(cx - rot.width / 2.0), int(ccy - rot.height / 2.0)), rot)
+    d = ImageDraw.Draw(panel, "RGBA")
+    # 筊杯底座：一小块暖色台面（抽象，不画复杂庙案）
+    j_top = by0 + H * 0.555
+    d.ellipse([cx - W * 0.32, j_top + H * 0.095, cx + W * 0.32, j_top + H * 0.185], fill=(18, 10, 8, 190))
+    # 筊杯：off/ang 传本舞台像素与角度；画在 2 倍画布上，offset 乘 2
+    off_l2 = (off_l[0] * S, off_l[1] * S)
+    off_r2 = (off_r[0] * S, off_r[1] * S)
+    # 给抛起的最高点预留上方空间（否则筊杯会被画布上沿裁掉）
+    headroom = max(0, int(-min(off_l2[1], off_r2[1], 0.0)) + S * 2)
+    jiao = render_lot_jiao_pair(int(W * 0.48), int(W * 0.30), flat_l, flat_r,
+                                off_l=off_l2, off_r=off_r2,
+                                ang_l=ang_l, ang_r=ang_r, bright=bright, headroom=headroom)
+    jiao_y = j_top + int(H * 0.010) - headroom
+    panel.alpha_composite(jiao, (int(cx - jiao.width / 2.0), max(0, int(jiao_y)))) if int(jiao_y) >= 0 else panel.paste(jiao, (int(cx - jiao.width / 2.0), int(jiao_y)), jiao)
+    d = ImageDraw.Draw(panel, "RGBA")
+    # 状态文字 + 提示
+    st = str(status or "")
+    st_fs = int(W * (0.070 if len(st) <= 6 else 0.056))
+    d.text((cx, by1 - H * 0.155), st, font=_lot_font(max(9, st_fs), bold=True),
+           fill=(255, 222, 150, 245) if ("圣" in st or "定" in st) else (244, 222, 186, 232), anchor="mm")
+    d.text((cx, by1 - H * 0.075), str(hint or ""), font=_lot_font(max(7, int(W * 0.042))),
+           fill=(210, 194, 170, 200), anchor="mm")
+    canvas = Image.alpha_composite(canvas, panel)
+    out = canvas.resize((out_w, out_h), Image.LANCZOS)
+    if len(_LOT_PIL_CACHE) > 300:
+        _LOT_PIL_CACHE.clear()
+    _LOT_PIL_CACHE[key] = out
+    return out, _lot_jiao_stage_rects(out_w, out_h)
+
+
+def _lot_jiao_stage_rects(out_w, out_h):
+    return [(("jiao", None), (int(out_w * 0.12), int(out_h * 0.46), int(out_w * 0.88), int(out_h * 0.90)))]
+
+
+def lot_daily_reading(lot, day=None):
+    """结合当天日期，生成今日签解所需的日期文本、宜忌与今日提示。"""
+    lot = lot or LOT_SIGN_POOL[0]
+    if day is None:
+        day = datetime.date.today()
+    wd = int(day.weekday()) % 7
+    seed = f"{day.isoformat()}|{int(lot.get('no', 0))}|{lot.get('name', '')}"
+    h = hashlib.md5(seed.encode("utf-8")).digest()
+    yi = []
+    for idx in (h[0], h[1]):
+        v = LOT_YI_POOL[idx % len(LOT_YI_POOL)]
+        if v not in yi:
+            yi.append(v)
+    for cand in LOT_YI_POOL:
+        if len(yi) >= 2:
+            break
+        if cand not in yi:
+            yi.append(cand)
+    ji = []
+    for idx in (h[2], h[3]):
+        v = LOT_JI_POOL[idx % len(LOT_JI_POOL)]
+        if v not in ji:
+            ji.append(v)
+    for cand in LOT_JI_POOL:
+        if len(ji) >= 2:
+            break
+        if cand not in ji:
+            ji.append(cand)
+    return {
+        "date": day,
+        "date_text": f"{day.year}年{day.month}月{day.day}日 · {LOT_WEEKDAY_NAMES[wd]}",
+        "cat_name": LOT_CAT_NAMES.get(str(lot.get("cat") or ""), "综合"),
+        "focus": LOT_WEEK_FOCUS[wd],
+        "yi": yi,
+        "ji": ji,
+        "guide": str(lot.get("guide") or "放平心态，稳步向前。"),
+    }
 
 
 # ---------------------------------------------------------------- 设置面板皮肤（白天版 / 黑夜版 / 跟随系统版）
@@ -7293,7 +12874,7 @@ class ArtApp:
         self._settings = None
         self._last_auto_error = 0.0
         self._ui_msgs = queue.Queue()
-        # 壁纸点击手势：双击隐藏/显示左侧许愿符，连续三击触发上香仪式
+        # 壁纸点击手势：单击隐藏/显示左侧挂件，双击触发上香仪式
         self._click_seq_count = 0
         self._click_seq_last = 0.0
         self._click_seq_job = None
@@ -7306,6 +12887,12 @@ class ArtApp:
         self._incense_b = 12
         self._incense_W = 0
         self._incense_H = 0
+        self._incense_preview_active = False
+        # 边框烟雾：持续缓慢上浮的淡烟叠加层（独立于关公火星特效，任何边框都可显示）
+        self._clean_card = None
+        self._main_img_id = None
+        self._smoke_job_running = False
+        self._smoke_edge_cache = {}
         # 图源专属特效（关公 · 青龙耀金）动画状态
         self.fx_active = False
         self.fx_items = []
@@ -7358,7 +12945,20 @@ class ArtApp:
         self.canvas.bind("<Button-3>", self._on_menu)
         # 自定义快捷键：点击悬浮窗（画窗拿到键盘焦点）后，按键按“设置 → 自定义快捷键”的映射执行
         self.root.bind("<KeyPress>", self._on_key)
+        try:
+            self.root.after(300, self._hidden_hotkey_poll)
+        except Exception:
+            pass
         self._bind_canvas_keys()
+        # 任务栏图标被点击/窗口从最小化恢复时，按设置弹出悬浮窗（V2.4）
+        try:
+            self.root.bind("<Map>", self._on_root_map, add="+")
+            self.root.bind("<FocusIn>", self._on_root_focus_in, add="+")
+            self._taskbar_map_ready = False
+            self._taskbar_lift_at = 0.0
+            self.root.after(1500, self._mark_taskbar_ready)
+        except Exception:
+            pass
 
         self.overlay = None
         self.overlay_active = False
@@ -7378,8 +12978,15 @@ class ArtApp:
     # ---------- 大屏特效图集预热：启动后每次空闲预载 1 套，点击换图时大屏特效零等待
     def _prewarm_showcase_next(self):
         try:
-            # 省资源：启动只预热第 1 套（约 40MB），其余 9 套点播时按需加载；内存里最多留 2 套，旧的自动释放
-            pre = list(GUANYU_ANIM_FILES)[:1]
+            if getattr(self, "overlay_active", False):
+                # 大屏特效正在播放时不预热图集，避免主线程被大图加载卡住造成跳帧
+                try:
+                    self.root.after(1600, self._prewarm_showcase_next)
+                except Exception:
+                    pass
+                return
+            # 省资源：启动只预热 1 套普通图集（约 40MB）；01《金龙破云》用逐帧按需载入不预热；内存最多留 2 套
+            pre = [s for s in GUANYU_ANIM_FILES if s not in GUANYU_ANIM_DIRS][:1]
             styles = [s for s in pre if s not in self._prewarm_done]
             if not styles:
                 return
@@ -7389,6 +12996,8 @@ class ArtApp:
 
     def _prewarm_showcase(self, style):
         try:
+            if style in GUANYU_ANIM_DIRS:
+                return
             cache = getattr(self, "_showcase_cache", None)
             if cache is None:
                 cache = {}
@@ -7434,6 +13043,64 @@ class ArtApp:
         return default_window_position(self.win_w, self.win_h, rects)
 
     # ---------- topmost / shortcuts / sources
+    def _new_aux(self, hidden=True):
+        """创建辅助小窗（页签、弹窗、已贴符、按钮栏等）并把它挂成悬浮主窗的 owned window。
+        默认先隐藏再布局，调用方设置好位置/内容后再 deiconify，避免 Tk 默认白底窗口闪现。"""
+        win = tk.Toplevel(self.root)
+        if hidden:
+            try:
+                win.withdraw()
+            except Exception:
+                pass
+        # Tk 在 overrideredirect / 首次映射时可能重建底层窗口，映射后再挂一次 owner 才稳
+        def _map_attach(e=None, w=win):
+            try:
+                if e is not None and e.widget is not w:
+                    return
+                self.root.after(1, lambda: self._attach_aux_window(w))
+            except Exception:
+                pass
+        try:
+            win.bind("<Map>", _map_attach, add="+")
+        except Exception:
+            pass
+        if not hidden:
+            self._attach_aux_window(win)
+        return win
+
+    def _attach_aux_window(self, win):
+        """让辅助小窗与悬浮主窗处在同一层：主窗在前时跟随在前，主窗被其他窗口遮住时也不抢前。"""
+        try:
+            if win is None or not win.winfo_exists():
+                return
+            win.update_idletasks()
+            u = ctypes.windll.user32
+            try:
+                u.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+                u.SetWindowLongPtrW.restype = ctypes.c_void_p
+                u.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                u.GetWindowLongPtrW.restype = ctypes.c_void_p
+            except Exception:
+                pass
+            uid = win.winfo_id()
+            hwnd = u.GetAncestor(uid, 2) or u.GetParent(uid) or uid
+            ruid = self.root.winfo_id()
+            root_hwnd = u.GetAncestor(ruid, 2) or u.GetParent(ruid) or ruid
+            if not hwnd or not root_hwnd or hwnd == root_hwnd:
+                return
+            # GWLP_HWNDPARENT(-8) 设置 owner：Windows 会把 owned window 永远排在其 owner 之上，
+            # 主窗拖到其他窗口前面时页签/弹窗/已贴符一起在前；其他窗口切到最前时也一起被遮住。
+            try:
+                u.SetWindowLongPtrW(hwnd, -8, root_hwnd)
+            except Exception:
+                try:
+                    u.SetWindowLongW(hwnd, -8, int(root_hwnd))
+                except Exception:
+                    pass
+            # 设置 owner 后 Windows 会自动把 owned window 排在其 owner 之上，不额外抢前台
+        except Exception:
+            pass
+
     def _apply_topmost(self):
         try:
             self.root.attributes("-topmost", bool(self.cfg.get("topmost", False)))
@@ -7452,6 +13119,9 @@ class ArtApp:
         on = self._aux_topmost()
         wins = [getattr(self, "_charm_tab_win", None), getattr(self, "_charm_tip", None),
                 getattr(self, "_charm_panel", None), getattr(self, "_charm_fly", None),
+                getattr(self, "_lot_tab_win", None), getattr(self, "_lot_today_tab_win", None),
+                getattr(self, "_lot_stage_win", None), getattr(self, "_lot_explain_win", None),
+                getattr(self, "_lot_today_win", None),
                 getattr(self, "bar_win", None), getattr(self, "_info_win", None)]
         try:
             wins += [e.get("win") for e in getattr(self, "_charm_attached", [])]
@@ -7462,15 +13132,18 @@ class ArtApp:
                 continue
             try:
                 if w.winfo_exists():
+                    self._attach_aux_window(w)
                     w.attributes("-topmost", on)
             except Exception:
                 pass
 
     def _aux_lift(self, win):
-        """只有悬浮窗本身置顶时，辅助小窗才跟着提到最前；否则不把许愿符抬到其他普通窗口前面。"""
+        """辅助小窗与主窗同层：先确认 owned 关系，再在主窗置顶时跟着抬到最前。"""
         try:
-            if win is not None and self._aux_topmost():
-                win.lift()
+            if win is not None and win.winfo_exists():
+                self._attach_aux_window(win)
+                if self._aux_topmost():
+                    win.lift()
         except Exception:
             pass
 
@@ -7509,13 +13182,15 @@ class ArtApp:
         return ks
 
     def _on_key(self, e):
-        key = self._norm_key(getattr(e, "keysym", ""))
-        if not key:
+        key = shortcut_event_key(e)
+        if not key or key == "Escape":
             return None
+        mods = shortcut_event_mods(e)
+        combo = shortcut_format(mods, key)
         sc = self.cfg.get("shortcuts") or {}
         action = None
         for act, k in sc.items():
-            if k and k == key:
+            if k and shortcut_canonical(k) == combo:
                 action = act
                 break
         if not action:
@@ -7541,6 +13216,11 @@ class ArtApp:
                 self.set_wallpaper()
             elif action == "lock":
                 self.toggle_lock()
+            elif action == "toggle_window":
+                if bool(getattr(self, "hidden", False)):
+                    self.show_window()
+                else:
+                    self.hide_window()
             elif action == "hide":
                 self.hide_window()
             elif action == "settings":
@@ -7549,6 +13229,65 @@ class ArtApp:
                 self.toggle_hover_text()
         except Exception:
             pass
+
+    def _shortcut_key_to_vk(self, key):
+        """兼容旧调用：返回主键的虚拟键码；组合键请用 _shortcut_key_to_vk_combo。"""
+        try:
+            parsed = shortcut_parse(key)
+            if not parsed:
+                return None
+            _mods, kname = parsed
+            return SHORTCUT_LABEL_TO_VK.get(kname)
+        except Exception:
+            return None
+
+    def _shortcut_key_to_vk_combo(self, key):
+        try:
+            parsed = shortcut_parse(key)
+            if not parsed:
+                return None
+            mods, kname = parsed
+            vk = SHORTCUT_LABEL_TO_VK.get(kname)
+            if not vk:
+                return None
+            return int(vk), set(mods)
+        except Exception:
+            return None
+
+    def _hidden_hotkey_poll(self):
+        """悬浮窗隐藏到任务栏后，全局监听「显示 / 隐藏悬浮窗」快捷键（支持单键或组合键），按一下即可恢复显示。"""
+        try:
+            down = False
+            if bool(getattr(self, "hidden", False)):
+                sc = self.cfg.get("shortcuts") or {}
+                combo = self._shortcut_key_to_vk_combo(sc.get("toggle_window"))
+                if combo:
+                    vk, mods = combo
+                    try:
+                        u = ctypes.windll.user32
+                        def _is_down(code):
+                            return bool(int(u.GetAsyncKeyState(int(code))) & 0x8000)
+                        cur_ctrl = _is_down(0x11)
+                        cur_alt = _is_down(0x12)
+                        cur_shift = _is_down(0x10)
+                        if (_is_down(vk) and cur_ctrl == ("Ctrl" in mods) and
+                                cur_alt == ("Alt" in mods) and cur_shift == ("Shift" in mods)):
+                            down = True
+                    except Exception:
+                        down = False
+            was = bool(getattr(self, "_hidden_hk_was_down", False))
+            self._hidden_hk_was_down = down
+            if down and not was:
+                try:
+                    self.show_window()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            self._hidden_hotkey_job = self.root.after(90, self._hidden_hotkey_poll)
+        except Exception:
+            self._hidden_hotkey_job = None
 
     def source_label(self, key=None):
         key = self.cfg.get("active_source", "all") if key is None else key
@@ -7655,6 +13394,7 @@ class ArtApp:
     def render_loading(self, text="正在加载图片…", sub=""):
         if getattr(self, "_incense_active", False):
             self._cancel_incense_ritual()
+        self._incense_preview_active = False
         W, H = max(80, self.win_w), max(60, self.win_h)
         style = self._current_frame()
         b = self._frame_b(W, H)
@@ -7673,8 +13413,9 @@ class ArtApp:
         card.paste(pic, (b, b))
         card = draw_frame(card, style, b)
         self.tk_img = ImageTk.PhotoImage(card)
+        self._clean_card = None
         self.canvas.delete("all")
-        self.canvas.create_image(0, 0, anchor="nw", image=self.tk_img)
+        self._main_img_id = self.canvas.create_image(0, 0, anchor="nw", image=self.tk_img)
         self._fx_sync()
 
     def show_loading(self, text="正在加载图片…", sub=""):
@@ -7685,6 +13426,7 @@ class ArtApp:
     def render(self):
         if getattr(self, "_incense_active", False):
             self._cancel_incense_ritual()
+        self._incense_preview_active = False
         base = self.current_base
         if base is None:
             return
@@ -7693,17 +13435,24 @@ class ArtApp:
         b = self._frame_b(W, H)
         iw, ih = max(40, W - 2 * b), max(40, H - 2 * b)
         click_wall = bool(self.cfg.get("click_to_wallpaper", False))
-        hint = "单击设为壁纸" if click_wall else "悬停点「设为壁纸」"
+        hint = "单击隐藏/显示左侧 · 双击上香"
         show_text = bool(self.cfg.get("show_label", False)) or (
             self.hovering and bool(self.cfg.get("hover_show_label", False)))
         pic = compose_picture(base, self.current, iw, ih, self.cfg.get("fit", "cover"), show_text, hint)
         card = Image.new("RGB", (W, H), (14, 14, 14))
         card.paste(pic, (b, b))
         card = draw_frame(card, style, b)
+        self._clean_card = card.copy()
+        if self._border_smoke_on():
+            try:
+                card = self._draw_border_smoke(card, time.time())
+            except Exception:
+                pass
         self.tk_img = ImageTk.PhotoImage(card)
         self.canvas.delete("all")
-        self.canvas.create_image(0, 0, anchor="nw", image=self.tk_img)
+        self._main_img_id = self.canvas.create_image(0, 0, anchor="nw", image=self.tk_img)
         self._fx_sync()
+        self._smoke_kick()
 
 # ---------- 壁纸连续点 3 次：上香祈福仪式（约 7.0 秒：双手持香敬拜两次 → 插入香炉 → 停顿 → 三支香错峰烧完、烟随风散 → 香炉慢慢淡出）
     def _play_sfx(self, path):
@@ -7715,7 +13464,7 @@ class ArtApp:
             pass
 
     def _prewarm_incense_assets(self):
-        """启动后在后台预解码两张透明素材，首次三击上香时不用等 PNG 解码。"""
+        """启动后在后台预解码两张透明素材，首次双击上香时不用等 PNG 解码。"""
         def _worker():
             try:
                 self._incense_raw_asset("ritual_hands.png", (0, 0, 1254, 1661))
@@ -7740,9 +13489,35 @@ class ArtApp:
             cache[name] = im
         return cache[name]
 
-    def _incense_style_sprite(self, style, gap, wpx, length):
+    def _incense_thumbs_sprite(self, raw_hands, w_px, h_px):
+        """从双手素材里只抠出两只大拇指，用于压在木棍前面（香体仍在手前，大拇指按住木棍）。"""
+        try:
+            rw, rh = raw_hands.size
+            sx = rw / 1254.0
+            sy = rh / 1661.0
+            mask = Image.new("L", (rw, rh), 0)
+            md = ImageDraw.Draw(mask)
+            left_poly = [(568, 215), (612, 235), (625, 292), (620, 350), (602, 410),
+                         (580, 470), (560, 530), (540, 590), (515, 640), (462, 630),
+                         (430, 580), (440, 520), (465, 460), (495, 400), (510, 345),
+                         (522, 285), (538, 238)]
+            right_poly = [(700, 215), (738, 232), (748, 292), (760, 350), (780, 410),
+                          (802, 470), (822, 530), (840, 590), (812, 632), (755, 642),
+                          (712, 600), (702, 540), (688, 480), (670, 420), (654, 360),
+                          (646, 305), (652, 245)]
+            for poly in (left_poly, right_poly):
+                md.polygon([(int(round(x * sx)), int(round(y * sy))) for x, y in poly], fill=255)
+            mask = mask.filter(ImageFilter.GaussianBlur(max(1.0, 3.5 * sx)))
+            alpha = ImageChops.multiply(raw_hands.getchannel("A"), mask)
+            out = raw_hands.copy()
+            out.putalpha(alpha)
+            return out.resize((max(1, int(w_px)), max(1, int(h_px))), Image.LANCZOS)
+        except Exception:
+            return None
+
+    def _incense_style_sprite(self, style, gap, wpx, length, wood_fracs=None):
         """按设置里选的香型程序化绘制三支竖直香束（3 倍超采样）。
-        持香、插炉、燃烧全部共用同一张香束，保证拜的时候和烧的时候是同一种香。"""
+        每支香分两节：上段是香体，下段是细一号的原木香棍；三支木棍长短略有差异。"""
         S = 3
         pad = 6
         w_px = max(20, int(math.ceil(2.0 * gap + wpx + 2.0 * pad)))
@@ -7755,112 +13530,138 @@ class ArtApp:
         L = max(1.0, y1 - y0)
         bw = max(2.0, wpx * S)
         kind = style["id"]
+        wood_fracs = wood_fracs or (0.236, 0.236, 0.236)
 
         palettes = {
-            "suya": ((205, 168, 120), (238, 214, 172), (152, 112, 70), (132, 94, 56)),
-            "hongjin": ((178, 36, 28), (232, 92, 66), (102, 14, 12), (244, 206, 112)),
-            "baitan": ((232, 222, 202), (255, 250, 238), (162, 146, 122), (206, 174, 102)),
-            "chenxiang": ((82, 50, 32), (128, 88, 58), (46, 28, 18), (208, 176, 116)),
-            "zitan": ((78, 36, 62), (146, 82, 112), (38, 16, 30), (238, 188, 98)),
-            "longwen": ((152, 24, 18), (224, 66, 42), (82, 8, 8), (248, 196, 84)),
-            "liujin": ((202, 146, 58), (252, 220, 134), (124, 78, 22), (255, 240, 192)),
+            "suya": ((198, 160, 112), (238, 212, 168), (112, 76, 44), (146, 102, 60)),
+            "hongjin": ((176, 32, 26), (232, 88, 62), (96, 12, 10), (236, 190, 98)),
+            "baitan": ((230, 220, 200), (255, 250, 238), (158, 142, 118), (212, 178, 104)),
+            "chenxiang": ((78, 46, 28), (132, 88, 56), (38, 22, 14), (154, 108, 68)),
+            "zitan": ((72, 32, 58), (146, 80, 114), (32, 12, 26), (232, 180, 92)),
+            "longwen": ((148, 22, 16), (226, 68, 44), (76, 8, 8), (248, 200, 94)),
+            "liujin": ((198, 142, 54), (255, 224, 140), (120, 74, 20), (255, 242, 198)),
         }
-        base, hi_c, edge, gold = palettes.get(kind, palettes["hongjin"])
+        base, hi_c, edge, accent = palettes.get(kind, palettes["hongjin"])
+        # 下方原木香棍：浅竹木色，与上方彩色香体明显区分
+        wood_base, wood_hi, wood_edge = (188, 150, 98), (236, 210, 164), (98, 64, 34)
 
-        def band(xc, f0, f1, col, alpha=255, inset=0.53):
-            ya = y0 + L * f0
-            yb = y0 + L * max(f1, f0 + 0.004)
-            hd.rounded_rectangle((xc - bw * inset, ya, xc + bw * inset, yb),
-                                 radius=max(1.0, bw * 0.18),
-                                 fill=(col[0], col[1], col[2], alpha))
+        def mixc(a, b, t):
+            t = max(0.0, min(1.0, float(t)))
+            return (int(round(a[0] + (b[0] - a[0]) * t)),
+                    int(round(a[1] + (b[1] - a[1]) * t)),
+                    int(round(a[2] + (b[2] - a[2]) * t)), 255)
+
+        def cyl_paint(xc, width, ys, ye, c_base, c_hi, c_edge, nstrip=None):
+            """在 [ys, ye] 纵向区间绘制圆柱金属/木质明暗条纹。"""
+            if ye - ys <= 0.5:
+                return
+            nstrip = nstrip or max(7, min(28, int(width / (1.1 * S))))
+            log = max(1.0, (ye - ys))
+            for si in range(nstrip):
+                u0 = si / float(nstrip)
+                u1 = (si + 1) / float(nstrip)
+                u = (u0 + u1) * 0.5
+                side = min(1.0, (abs(u - 0.5) * 2.0) ** 1.55)
+                c = mixc(c_base, c_edge, 0.60 * side)
+                hl = math.exp(-((u - 0.37) / 0.18) ** 2)
+                c = mixc(c, c_hi, 0.80 * hl)
+                spec = math.exp(-((u - 0.30) / 0.055) ** 2)
+                c = mixc(c, (255, 255, 255), 0.15 * spec)
+                hd.rectangle((xc - width * 0.5 + width * u0, ys,
+                              xc - width * 0.5 + width * u1 + 0.8, ye), fill=c)
+
+        def grain_line(xc, xoff, col, y_s, y_e, wfrac=0.055, amp=0.055, waves=1.0, alpha=210, width_bw=None):
+            """沿香身上下方向的连续木纹细线。"""
+            n = 18
+            pts = []
+            wb = width_bw if width_bw is not None else bw
+            for i in range(n + 1):
+                f = i / float(n)
+                yy = y_s + (y_e - y_s) * f
+                xx = xc + xoff * wb + math.sin(f * math.pi * 2.0 * waves + xoff * 7.0) * wb * amp
+                pts.append((xx, yy))
+            hd.line(pts, fill=(col[0], col[1], col[2], alpha),
+                    width=max(1, int(wb * wfrac)), joint="curve")
 
         for k in range(3):
             xc = cxm + (k - 1) * gap * S
-            # 圆柱香身：底色 + 两侧暗边 + 中间高光
-            hd.rounded_rectangle((xc - bw * 0.5, y0, xc + bw * 0.5, y1),
-                                 radius=max(1.5, bw * 0.42), fill=(base[0], base[1], base[2], 255))
-            hd.rounded_rectangle((xc - bw * 0.5, y0, xc - bw * 0.28, y1),
-                                 radius=max(1.0, bw * 0.14), fill=(edge[0], edge[1], edge[2], 185))
-            hd.rounded_rectangle((xc - bw * 0.18, y0, xc + bw * 0.12, y1),
-                                 radius=max(1.0, bw * 0.10), fill=(hi_c[0], hi_c[1], hi_c[2], 210))
-            hd.rounded_rectangle((xc + bw * 0.28, y0, xc + bw * 0.5, y1),
-                                 radius=max(1.0, bw * 0.12), fill=(edge[0], edge[1], edge[2], 120))
+            x0 = xc - bw * 0.5
+            x1 = xc + bw * 0.5
+            cap = max(1.6 * S, bw * 0.44)
+            wfrac = max(0.18, min(0.62, float(wood_fracs[k])))
+            y_wood = y1 - L * wfrac
+            y_wood = max(y0 + cap * 1.5, min(y1 - cap * 1.3, y_wood))
 
+            # 1) 下方裸木香棍：比上段香体细一号，圆角木端 + 纵向木纹
+            ww = bw * 0.70
+            wx0, wx1 = xc - ww * 0.5, xc + ww * 0.5
+            wcap = max(1.2 * S, ww * 0.40)
+            hd.rounded_rectangle((wx0, y_wood, wx1, y1), radius=wcap,
+                                 fill=(wood_base[0], wood_base[1], wood_base[2], 255))
+            cyl_paint(xc, ww, y_wood + wcap * 0.55, y1 - wcap * 0.55,
+                      wood_base, wood_hi, wood_edge)
+            # 横向浅竹节与纵向细木纹
+            for gy in (y_wood + (y1 - y_wood) * 0.34, y_wood + (y1 - y_wood) * 0.68):
+                hd.line([(wx0 + ww * 0.08, gy), (wx1 - ww * 0.08, gy)],
+                        fill=(116, 78, 42, 120), width=max(1, int(ww * 0.055)))
+            grain_line(xc, -0.18, (126, 88, 50), y_wood + wcap, y1 - wcap, 0.07, 0.0, 0.0, 150, ww)
+            grain_line(xc, 0.20, (242, 222, 184), y_wood + wcap, y1 - wcap, 0.045, 0.0, 0.0, 115, ww)
+
+            # 2) 上段香体：覆盖在木棍上端，底端圆润收口，与下方木棍形成清晰两节
+            hd.rounded_rectangle((x0, y0, x1, y_wood), radius=cap,
+                                 fill=(base[0], base[1], base[2], 255))
+            ymid0 = y0 + cap * 0.55
+            ymid1 = y_wood - cap * 0.55
+            cyl_paint(xc, bw, ymid0, ymid1, base, hi_c, edge)
+            hd.line([(xc, y0 + cap * 0.9), (xc, y_wood - cap * 0.9)],
+                    fill=(255, 255, 255, 26), width=max(1, int(bw * 0.08)))
+            # 香体底缘一道很轻的压边，强调香体与木棍交界
+            hd.line([(x0 + cap * 0.35, y_wood - cap * 0.38), (x1 - cap * 0.35, y_wood - cap * 0.38)],
+                    fill=(46, 22, 10, 74), width=max(1, int(S * 1.2)))
+
+            # 不同香型只用“沿香身纵向”的纹理/描线来区分（只画在香体段）
+            gy0 = y0 + cap * 0.30
+            gy1 = y_wood - cap * 0.30
             if kind == "suya":
-                for f in (0.08, 0.24, 0.40, 0.56, 0.72, 0.88):
-                    band(xc, f, f + 0.006, (156, 116, 72), 150, 0.50)
-                band(xc, 0.0, 0.018, (126, 90, 54), 235)
-                band(xc, 0.972, 1.0, (120, 86, 52), 240)
+                grain_line(xc, -0.22, (126, 88, 50), gy0, gy1, 0.06, 0.035, 0.8, 175)
+                grain_line(xc, 0.20, (146, 104, 64), gy0, gy1, 0.045, 0.045, 1.1, 140)
             elif kind == "hongjin":
-                band(xc, 0.0, 0.032, gold, 255)
-                band(xc, 0.14, 0.165, gold, 240)
-                band(xc, 0.78, 0.805, gold, 240)
-                band(xc, 0.958, 1.0, gold, 250)
-                for f in (0.25, 0.36, 0.47, 0.58, 0.68, 0.88):
-                    yc = y0 + L * f
-                    dx = bw * 0.30
-                    dy = max(2.0, L * 0.011)
-                    hd.polygon([(xc, yc - dy), (xc + dx, yc), (xc, yc + dy), (xc - dx, yc)],
-                               fill=(255, 227, 150, 235))
+                grain_line(xc, -0.24, accent, gy0, gy1, 0.07, 0.0, 0.0, 235)
+                grain_line(xc, 0.24, accent, gy0, gy1, 0.07, 0.0, 0.0, 235)
+                grain_line(xc, 0.02, (255, 206, 128), gy0, gy1, 0.035, 0.0, 0.0, 110)
             elif kind == "baitan":
-                band(xc, 0.0, 0.030, gold, 255)
-                band(xc, 0.18, 0.192, gold, 230)
-                band(xc, 0.64, 0.652, gold, 230)
-                band(xc, 0.970, 1.0, gold, 250)
-                for f in (0.10, 0.30, 0.41, 0.52, 0.74, 0.86):
-                    yc = y0 + L * f
-                    dx = bw * 0.27
-                    dy = max(2.0, L * 0.010)
-                    hd.polygon([(xc, yc - dy), (xc + dx, yc), (xc, yc + dy), (xc - dx, yc)],
-                               fill=(214, 178, 104, 235))
+                grain_line(xc, -0.22, accent, gy0, gy1, 0.055, 0.0, 0.0, 225)
+                grain_line(xc, 0.23, accent, gy0, gy1, 0.045, 0.0, 0.0, 180)
+                grain_line(xc, 0.0, (210, 188, 152), gy0, gy1, 0.04, 0.03, 1.2, 130)
             elif kind == "chenxiang":
-                band(xc, 0.0, 0.024, gold, 240)
-                band(xc, 0.17, 0.182, gold, 225)
-                band(xc, 0.61, 0.622, gold, 225)
-                band(xc, 0.968, 1.0, (52, 32, 20), 245)
-                # 油润木纹细线
-                for f in (0.27, 0.36, 0.45, 0.52, 0.72, 0.80):
-                    band(xc, f, f + 0.006, (150, 108, 72), 95, 0.34)
+                grain_line(xc, -0.26, (34, 20, 12), gy0, gy1, 0.075, 0.05, 0.9, 190)
+                grain_line(xc, 0.22, (164, 116, 76), gy0, gy1, 0.055, 0.05, 1.3, 165)
+                grain_line(xc, -0.02, (98, 62, 38), gy0, gy1, 0.04, 0.035, 1.7, 140)
             elif kind == "zitan":
-                band(xc, 0.0, 0.040, gold, 255)
-                band(xc, 0.052, 0.068, gold, 225)
-                band(xc, 0.960, 1.0, gold, 255)
-                for f in (0.14, 0.24, 0.34, 0.44, 0.54, 0.64, 0.74, 0.84, 0.92):
-                    band(xc, f, f + 0.010, gold, 215, 0.52)
-                hd.line([(xc, y0 + L * 0.09), (xc, y0 + L * 0.95)],
-                        fill=(255, 206, 132, 95), width=max(1, int(bw * 0.09)))
+                grain_line(xc, -0.23, accent, gy0, gy1, 0.06, 0.0, 0.0, 225)
+                grain_line(xc, 0.06, (196, 130, 164), gy0, gy1, 0.04, 0.045, 1.0, 90)
+                grain_line(xc, 0.25, (36, 14, 30), gy0, gy1, 0.055, 0.04, 1.3, 160)
             elif kind == "longwen":
-                band(xc, 0.0, 0.045, gold, 255)
-                band(xc, 0.062, 0.085, gold, 245)
-                band(xc, 0.952, 1.0, gold, 255)
-                # 盘龙金鳞：沿香身连续 V 形金纹
-                lw = max(2, int(bw * 0.17))
-                f = 0.14
-                while f < 0.90:
-                    yc = y0 + L * f
-                    dy = max(3.0, L * 0.022)
-                    pts = [(xc - bw * 0.40, yc), (xc, yc + dy), (xc + bw * 0.40, yc)]
-                    hd.line(pts, fill=(250, 202, 92, 235), width=lw, joint="curve")
-                    f += 0.068
-                hd.line([(xc, y0 + L * 0.10), (xc, y0 + L * 0.94)],
-                        fill=(255, 226, 148, 110), width=max(1, int(bw * 0.10)))
+                n = 34
+                pts = []
+                for i in range(n + 1):
+                    f = i / float(n)
+                    yy = gy0 + (gy1 - gy0) * f
+                    xx = xc + math.sin(f * math.pi * 6.0) * bw * 0.22
+                    pts.append((xx, yy))
+                hd.line(pts, fill=(250, 202, 92, 235), width=max(2, int(bw * 0.14)), joint="curve")
+                pts2 = [(px + bw * 0.15, py) for (px, py) in pts]
+                hd.line(pts2, fill=(255, 228, 150, 150), width=max(1, int(bw * 0.075)), joint="curve")
             elif kind == "liujin":
-                band(xc, 0.0, 0.038, (255, 244, 208), 255)
-                band(xc, 0.275, 0.300, (60, 158, 120), 255)
-                band(xc, 0.312, 0.326, (142, 224, 186), 245)
-                band(xc, 0.962, 1.0, gold, 255)
-                for f in (0.11, 0.20, 0.42, 0.52, 0.63, 0.74, 0.86):
-                    yc = y0 + L * f
-                    dx = bw * 0.28
-                    dy = max(2.0, L * 0.010)
-                    hd.polygon([(xc, yc - dy), (xc + dx, yc), (xc, yc + dy), (xc - dx, yc)],
-                               fill=(255, 246, 214, 235))
-                # 香顶翠玉珠
-                pr = max(2.5, bw * 0.66)
-                hd.ellipse((xc - pr, y0 - pr * 0.35, xc + pr, y0 + pr * 1.35),
-                           fill=(248, 242, 222, 255))
-                hd.ellipse((xc - pr * 0.42, y0 - pr * 0.10, xc + pr * 0.08, y0 + pr * 0.50),
-                           fill=(255, 255, 250, 240))
+                grain_line(xc, -0.23, (255, 246, 212), gy0, gy1, 0.075, 0.0, 0.0, 230)
+                grain_line(xc, 0.23, (255, 240, 196), gy0, gy1, 0.06, 0.0, 0.0, 200)
+                grain_line(xc, 0.05, (150, 96, 30), gy0, gy1, 0.045, 0.0, 0.0, 150)
+                rnd = random.Random(77 + k * 13)
+                for _ in range(int(max(1.0, gy1 - gy0) / (11 * S))):
+                    gy = rnd.uniform(gy0 + cap * 1.6, max(gy0 + cap * 1.7, gy1 - cap * 1.6))
+                    gx = xc + rnd.uniform(-0.26, 0.26) * bw
+                    gr = max(0.7, bw * rnd.uniform(0.03, 0.075))
+                    hd.ellipse((gx - gr, gy - gr, gx + gr, gy + gr), fill=(255, 250, 224, 190))
         return hi.resize((w_px, h_px), Image.LANCZOS)
 
     def _cancel_incense_ritual(self):
@@ -7875,6 +13676,7 @@ class ArtApp:
         except Exception:
             pass
         self._incense_active = False
+        self._incense_preview_active = False
         self._incense_img_id = None
         self._incense_base_card = None
         self._incense_pic = None
@@ -7896,6 +13698,7 @@ class ArtApp:
         except Exception:
             pass
         self._incense_active = False
+        self._incense_preview_active = False
         self._incense_job = None
         self._incense_img_id = None
         self._incense_base_card = None
@@ -7936,6 +13739,29 @@ class ArtApp:
         c_bottom = H - b - max(2.0, 3.0 * s)
         c_top = c_bottom - ch
         rim_y = c_top + (100.0 / 1030.0) * ch
+        if inc == "panxiang":
+            raw_censer = self._incense_raw_asset("ritual_censer.png", (160, 320, 1370, 1350))
+            censer_img = raw_censer.resize((max(1, int(round(cw))), max(1, int(round(ch)))), Image.LANCZOS)
+            r_out = max(36.0, min(W * 0.205, H * 0.215))
+            r_in = max(10.0, r_out * 0.27)
+            coil_w = max(3.2, 5.4 * s)
+            pivot_x = cx
+            pivot_y = rim_y - (r_in + r_out) - max(16.0, 0.045 * H)
+            top_anchor = b + max(8.0, 10.0 * s)
+            pivot_y = max(top_anchor + 22.0 * s, pivot_y)
+            plan = {
+                "W": W, "H": H, "b": int(b), "s": s, "cx": cx,
+                "incense_type": inc, "style": style, "style_name": style["name"],
+                "censer_img": censer_img, "c_left": c_left, "c_top": c_top, "cw": cw, "ch": ch,
+                "rim_y": rim_y,
+                "coil_geo": {"pivot_x": pivot_x, "pivot_y": pivot_y, "r_out": r_out, "r_in": r_in,
+                             "turns": 2.5, "width": coil_w, "anchor_y": top_anchor, "scale": s},
+                "puffs": [], "puff_life": 1.9,
+            }
+            if len(cache) > 4:
+                cache.clear()
+            cache[key] = plan
+            return plan
         # 双手合握三支香：十指弯曲包住香束、双拇指压住香杆，香从指间竖直伸出
         hand_h = max(205.0, min(355.0, H * 0.62))
         hand_w = hand_h * (1254.0 / 1661.0)
@@ -7946,21 +13772,42 @@ class ArtApp:
         home_bottom = H - b - max(2.0, 2.0 * s) + sink
         hand_left0 = cx - hand_w * 0.5
         hand_top0 = home_bottom - hand_h
-        grip_frac = 0.50
+        grip_frac = 0.368
         grip_y_home = hand_top0 + grip_frac * hand_h
         drop_ins = max(14.0, rim_y + 2.0 * s - grip_y_home)
-        grip_y_fixed = grip_y_home + drop_ins
         ws = hand_h / 245.0
         gap = style["gap"] * ws
         wpx = style["w"] * ws
         max_len = max(48.0, grip_y_home - (b + 10.0 * s))
-        stick_len = min((grip_frac + 0.40) * hand_h * style["len"], max_len)
-        bundle = self._incense_style_sprite(style, gap, wpx, stick_len)
+        # 按用户红框/黄框参考：香体细长（约从画面上部到拇指上沿），木棍只占拇指握住的那一小段
+        stick_len = min((grip_frac + 0.682) * hand_h * style["len"], max_len)
+        wood_fracs = (0.236, 0.236, 0.236)
+        wood_lens = [stick_len * f for f in wood_fracs]
+        # 插入香炉后木棍大部分没入炉口/香灰，只露出一小截（露出木棍:香体约 1:10）
+        bury = max(0.0, wood_lens[0] - (stick_len - wood_lens[0]) * 0.10 - 0.5 * s)
+        grip_y_fixed = grip_y_home + drop_ins + bury
+        bundle = self._incense_style_sprite(style, gap, wpx, stick_len, wood_fracs=wood_fracs)
         pad = 6
+        # 三支香「上开下合」：底部捏在一起、上端稍微散开；拆成三支独立 sprite，绘制时绕底部握点各自旋转
+        M = 46
+        stick_parts = []
+        for k in range(3):
+            xc = bundle.width / 2.0 + (k - 1) * gap
+            half = max(gap * 0.5, wpx * 0.62)
+            x0 = max(0, int(math.floor(xc - half)))
+            x1 = min(bundle.width, int(math.ceil(xc + half)))
+            part = bundle.crop((x0, 0, x1, bundle.height))
+            sc = Image.new("RGBA", (part.width + 2 * M, part.height), (0, 0, 0, 0))
+            sc.paste(part, (M, 0))
+            stick_parts.append((sc, M + (xc - x0)))
+        fan_bottom_half = max(1.2, wpx * 0.28)
+        fan_top_half = max(gap * 1.35, wpx * 3.2)
+        fan_theta = math.atan2(fan_top_half - fan_bottom_half, max(1.0, stick_len))
 
         raw_hands = self._incense_raw_asset("ritual_hands.png", (0, 0, 1254, 1661))
         raw_censer = self._incense_raw_asset("ritual_censer.png", (160, 320, 1370, 1350))
         hand_img = raw_hands.resize((hand_wpx, hand_hpx), Image.LANCZOS)
+        thumb_img = self._incense_thumbs_sprite(raw_hands, hand_wpx, hand_hpx)
         censer_img = raw_censer.resize((max(1, int(round(cw))), max(1, int(round(ch)))), Image.LANCZOS)
 
         # 关键时间节点（秒）；三支香的具体燃烧结束时间每次随机，在 _make_incense_ritual_plan 里生成
@@ -7976,11 +13823,15 @@ class ArtApp:
             "incense_type": inc, "style": style, "style_name": style["name"],
             "censer_img": censer_img, "c_left": c_left, "c_top": c_top, "cw": cw, "ch": ch,
             "rim_y": rim_y,
-            "hand_img": hand_img, "hand_left0": hand_left0, "hand_top0": hand_top0,
+            "hand_img": hand_img, "thumb_img": thumb_img,
+            "hand_left0": hand_left0, "hand_top0": hand_top0,
             "hand_h": hand_h, "hand_w": hand_w,
             "bundle": bundle, "bundle_pad": pad, "bundle_gap": gap, "bundle_w": wpx,
-            "stick_len": stick_len, "grip_y_home": grip_y_home, "grip_y_fixed": grip_y_fixed,
-            "drop_ins": drop_ins, "B1": B1, "B2": B2, "DROP": DROP, "OUT": OUT,
+            "stick_parts": stick_parts, "fan_bottom_half": fan_bottom_half,
+            "fan_top_half": fan_top_half, "fan_theta": fan_theta,
+            "stick_len": stick_len, "wood_fracs": wood_fracs, "wood_lens": wood_lens,
+            "grip_y_home": grip_y_home, "grip_y_fixed": grip_y_fixed,
+            "drop_ins": drop_ins, "bury": bury, "B1": B1, "B2": B2, "DROP": DROP, "OUT": OUT,
             "BURN_START": BURN_START, "BURN": (BURN_START, 5.25), "CENSER_OUT": CENSER_OUT,
             "SMOKE_FADE": (6.02, 6.76), "puffs": [], "puff_life": 1.65,
         }
@@ -7990,17 +13841,24 @@ class ArtApp:
         return plan
 
     def _make_incense_ritual_plan(self, base):
-        """每次三击上香时生成一份随机燃烧方案：两根烧得快一些、一根烧得慢一些，
+        """每次双击上香时生成一份随机燃烧方案：两根烧得快一些、一根烧得慢一些，
         三支香错峰烧完、但最终结束时间相差不太远；并据此生成每支香的烟团出生点。"""
         plan = dict(base)
+        if plan.get("incense_type") == "panxiang":
+            return self._make_panxiang_ritual_plan(plan)
         s = plan["s"]
         cx = plan["cx"]
         gap = plan["bundle_gap"]
         rim_y = plan["rim_y"]
         stick_len = plan["stick_len"]
+        wood_lens = plan.get("wood_lens") or [stick_len * 0.236] * 3
         grip_home = plan["grip_y_home"]
         grip_fixed = plan["grip_y_fixed"]
         drop_ins = plan["drop_ins"]
+        bury = float(plan.get("bury", 0.0) or 0.0)
+        fan_bh = float(plan.get("fan_bottom_half", 0.0) or 0.0)
+        fan_th = float(plan.get("fan_theta", 0.0) or 0.0)
+        fan_sin, fan_cos = math.sin(fan_th), math.cos(fan_th)
         B1, B2, DROP, OUT = plan["B1"], plan["B2"], plan["DROP"], plan["OUT"]
         burn_start = float(plan.get("BURN_START", 3.45))
 
@@ -8026,21 +13884,23 @@ class ArtApp:
 
         def _burn_len(tb, k):
             st, du, ph = sched[k]
+            wl = min(stick_len, float(wood_lens[k]))
             if tb <= st:
                 return stick_len
             if tb >= st + du:
-                return 0.0
+                return wl
             p = (tb - st) / du
             e = _smoothstep(0.0, 1.0, p)
             # 每支香自身的燃烧快慢起伏：中段快一点、首尾慢一点，彼此相位不同，烧起来有层次
             e += 0.035 * math.sin(p * math.pi * 2.0 + ph) * math.sin(math.pi * p)
             e = max(0.0, min(1.0, e))
-            return stick_len * (1.0 - e)
+            # 只有香体在烧；下方木棍不缩短，烧完香体后保留裸露木棍
+            return wl + (stick_len - wl) * (1.0 - e)
 
         # 烟团出生点：进场起从每支香的香头持续冒烟；插炉后停顿期间保持不变；燃烧时从各自燃点冒出
         puffs = []
         for j in range(3):
-            xoff = (j - 1) * gap
+            base_x = cx + (j - 1) * fan_bh
             tb = 0.30 + j * 0.04
             while tb < burn_end - 0.01:
                 if tb < DROP[1]:
@@ -8048,13 +13908,17 @@ class ArtApp:
                     b1_b = _b1(tb)
                     b2_b = _b2(tb)
                     drop_b = drop_ins * _smoothstep(DROP[0], DROP[1], tb)
-                    grip = grip_home + 18.0 * s * enter_b + 14.0 * s * b1_b + 28.0 * s * b2_b + drop_b
+                    bury_b = bury * _smoothstep(DROP[0], DROP[1], tb)
+                    grip = grip_home + 16.0 * s * enter_b + 14.0 * s * b1_b + 28.0 * s * b2_b + drop_b + bury_b
                     stick_now = stick_len
                 else:
                     grip = grip_fixed
                     stick_now = _burn_len(tb, j)
-                if stick_now > 0.04:
-                    puffs.append((float(tb), float(cx + xoff), float(grip - stick_now),
+                if stick_now > float(wood_lens[j]) + 0.8:
+                    dx_tip = 0.0 if j == 1 else (-(stick_now * fan_sin) if j == 0 else (stick_now * fan_sin))
+                    px = base_x + dx_tip
+                    py = grip - stick_now * fan_cos
+                    puffs.append((float(tb), float(px), float(py),
                                   float(j * 1.7 + tb * 2.13), 1.0))
                 tb += 0.036 if tb < burn_start else 0.026
         # 香炉口几缕余烟
@@ -8072,6 +13936,40 @@ class ArtApp:
         plan["puffs"] = puffs
         return plan
 
+    def _make_panxiang_ritual_plan(self, plan):
+        """盘香专用时序：吊挂轻摆 → 外端点燃，火头沿螺旋一圈圈烧到内端 → 烟与香灰淡出。"""
+        geo = dict(plan["coil_geo"])
+        burn_start, burn_end = 0.80, 5.55
+        geo["burn"] = (burn_start, burn_end)
+        plan["coil_geo"] = geo
+        s = plan["s"]
+        cx = plan["cx"]
+        rim_y = plan["rim_y"]
+        puffs = []
+        tb = burn_start + 0.04
+        while tb < burn_end + 0.15:
+            p = max(0.0, min(1.0, (tb - burn_start) / float(burn_end - burn_start)))
+            ex, ey = self._panxiang_point(geo, p, tb)
+            puffs.append((float(tb), float(ex), float(ey), float(tb * 2.17 + 0.9), 1.0))
+            tb += 0.05
+        tb = burn_end
+        while tb < burn_end + 0.95:
+            ex, ey = self._panxiang_point(geo, 1.0, tb)
+            puffs.append((float(tb), float(ex), float(ey), float(tb * 1.9 + 0.5), 0.65))
+            tb += 0.085
+        tb = burn_end - 0.4
+        while tb < burn_end + 0.9:
+            puffs.append((float(tb), float(cx + math.sin(tb * 7.0) * 3.0 * s), float(rim_y - 2.0 * s),
+                          float(9.0 + tb * 2.1), 0.45))
+            tb += 0.095
+        plan["burn_sched"] = []
+        plan["burn_ends"] = [burn_start, burn_end]
+        plan["BURN"] = (burn_start, burn_end)
+        plan["CENSER_OUT"] = (5.72, 6.90)
+        plan["SMOKE_FADE"] = (5.58, 6.80)
+        plan["puffs"] = puffs
+        return plan
+
     def _play_incense_ritual(self):
         """连续点壁纸 3 次：双手持香（已点燃）→ 手与香一起拜两下 → 插入香炉、双手离开 → 停顿 → 三支香错峰烧完 → 烟随风散，香炉慢慢淡出。"""
         try:
@@ -8085,7 +13983,7 @@ class ArtApp:
             b = self._frame_b(W, H)
             iw, ih = max(40, W - 2 * b), max(40, H - 2 * b)
             click_wall = bool(self.cfg.get("click_to_wallpaper", False))
-            hint = "单击设为壁纸" if click_wall else "悬停点「设为壁纸」"
+            hint = "单击隐藏/显示左侧 · 双击上香"
             show_text = bool(self.cfg.get("show_label", False)) or (
                 self.hovering and bool(self.cfg.get("hover_show_label", False)))
             pic = compose_picture(self.current_base, self.current, iw, ih,
@@ -8098,6 +13996,10 @@ class ArtApp:
             self._incense_b = int(b)
             self._incense_W, self._incense_H = W, H
             self._incense_base_card = card
+            try:
+                self._incense_tx = self._incense_tx_params()
+            except Exception:
+                self._incense_tx = (1.0, 0.0)
             inc = normalize_incense_type(self.cfg.get("incense_type", "hongjin"))
             self._incense_plan = self._make_incense_ritual_plan(
                 self._build_incense_plan(W, H, int(b), inc))
@@ -8144,6 +14046,80 @@ class ArtApp:
             except Exception:
                 self._finish_incense_ritual()
 
+    def _preview_incense_layout(self, t_show=2.42):
+        """设置里调整上香大小/位置/香型时，在悬浮窗画一幅静态上香预览，调到哪里一目了然（不播声音、不跑动画）。"""
+        try:
+            if bool(getattr(self, "hidden", False)) or bool(getattr(self, "overlay_active", False)):
+                return
+            if self.current_base is None:
+                return
+            W, H = max(80, self.win_w), max(60, self.win_h)
+            style = self._current_frame()
+            b = self._frame_b(W, H)
+            iw, ih = max(40, W - 2 * b), max(40, H - 2 * b)
+            click_wall = bool(self.cfg.get("click_to_wallpaper", False))
+            hint = "单击隐藏/显示左侧 · 双击上香"
+            show_text = bool(self.cfg.get("show_label", False)) or (
+                self.hovering and bool(self.cfg.get("hover_show_label", False)))
+            pic = compose_picture(self.current_base, self.current, iw, ih,
+                                  self.cfg.get("fit", "cover"), show_text, hint)
+            card = Image.new("RGB", (W, H), (14, 14, 14))
+            card.paste(pic, (b, b))
+            card = draw_frame(card, style, b)
+            self._cancel_incense_ritual()
+            self._incense_pic = pic
+            self._incense_style = style
+            self._incense_b = int(b)
+            self._incense_W, self._incense_H = W, H
+            self._incense_base_card = card
+            self._incense_tx = self._incense_tx_params()
+            inc = normalize_incense_type(self.cfg.get("incense_type", "hongjin"))
+            self._incense_plan = self._make_incense_ritual_plan(
+                self._build_incense_plan(W, H, int(b), inc))
+            u = max(0.0, min(1.0, float(t_show) / float(INCENSE_RITUAL_TOTAL)))
+            im = self._render_incense_frame(u)
+            ph = ImageTk.PhotoImage(im)
+            self.tk_img = ph
+            self._incense_active = False
+            self._incense_img_id = None
+            self._incense_preview_active = True
+            self.canvas.delete("all")
+            self._incense_img_id = self.canvas.create_image(0, 0, anchor="nw", image=ph, tags="ritual")
+        except Exception:
+            pass
+
+    def _incense_tx_params(self):
+        """上香仪式整体大小与上下位置：返回 (大小倍率 0.60–1.60, 向上偏移百分比 -30–30)。"""
+        try:
+            sc = max(0.60, min(1.60, float(self.cfg.get("incense_scale", 1.0))))
+        except Exception:
+            sc = 1.0
+        try:
+            pct = max(-30.0, min(30.0, float(self.cfg.get("incense_offset_pct", 0.0))))
+        except Exception:
+            pct = 0.0
+        return sc, pct
+
+    def _composite_incense_layer(self, base, layer):
+        """把透明香仪层按设置缩放（以画面中心为轴）并上下平移后叠回壁纸。"""
+        try:
+            sc, pct = getattr(self, "_incense_tx", None) or self._incense_tx_params()
+            W, H = base.size
+            sw = max(1, int(round(W * sc)))
+            sh = max(1, int(round(H * sc)))
+            scaled = layer.resize((sw, sh), Image.LANCZOS) if (sw, sh) != (W, H) else layer
+            off_px = int(round(H * pct / 100.0))  # 正数=向上
+            dx = int(round((W - sw) / 2.0))
+            dy = int(round((H - sh) / 2.0)) - off_px
+            full = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            full.paste(scaled, (dx, dy), scaled)
+            return Image.alpha_composite(base.convert("RGBA"), full).convert("RGB")
+        except Exception:
+            try:
+                return base.copy()
+            except Exception:
+                return base
+
     def _render_incense_frame(self, u):
         base = self._incense_base_card
         if base is None:
@@ -8151,7 +14127,11 @@ class ArtApp:
         plan = getattr(self, "_incense_plan", None)
         if not plan:
             return base.copy()
+        if plan.get("incense_type") == "panxiang":
+            return self._render_panxiang_frame(base, plan, u)
         W, H = base.size
+        _tx_sc, _tx_pct = getattr(self, "_incense_tx", None) or (1.0, 0.0)
+        use_layer = (abs(float(_tx_sc) - 1.0) > 0.001 or abs(float(_tx_pct)) > 0.05)
         s = plan["s"]
         b = plan["b"]
         cx = plan["cx"]
@@ -8181,11 +14161,15 @@ class ArtApp:
         grip_y_home = plan["grip_y_home"]
         grip_y_fixed = plan["grip_y_fixed"]
         drop_ins = plan["drop_ins"]
+        bury = float(plan.get("bury", 0.0) or 0.0)
         gap = plan["bundle_gap"]
         bundle = plan["bundle"]
         pad = plan["bundle_pad"]
+        stick_parts = plan.get("stick_parts") or []
+        fan_bottom_half = float(plan.get("fan_bottom_half", 0.0) or 0.0)
+        fan_theta = float(plan.get("fan_theta", 0.0) or 0.0)
 
-        canvas = base.copy()  # RGB：半透明光效直接 alpha 混合到画面，速度更快
+        canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0)) if use_layer else base.copy()  # 透明层或直接叠在壁纸上
         d = ImageDraw.Draw(canvas, "RGBA")
 
         def paste_sprite(src, x, y, alpha=1.0, clip=None):
@@ -8215,7 +14199,10 @@ class ArtApp:
             if alpha < 0.999:
                 part = part.copy()
                 part.putalpha(part.getchannel("A").point(lambda v: int(v * max(0.0, min(1.0, alpha)))))
-            canvas.paste(part, (dx0, dy0), part)
+            if canvas.mode == "RGBA":
+                canvas.alpha_composite(part, (dx0, dy0))
+            else:
+                canvas.paste(part, (dx0, dy0), part)
 
         def soft_dot(x, y, r, col, a, squash=1.0):
             """不用高斯模糊的柔和光点：三层同心半透明椭圆叠出光晕。"""
@@ -8227,6 +14214,23 @@ class ArtApp:
             d.ellipse((x - r, y - r * squash, x + r, y + r * squash), fill=(col[0], col[1], col[2], int(a * 0.55)))
             r2 = r * 0.50
             d.ellipse((x - r2, y - r2 * squash, x + r2, y + r2 * squash), fill=(col[0], col[1], col[2], int(a * 0.85)))
+
+        def paste_fan_stick(k, L_k, bx, bottom_y, alpha=1.0, clip=None):
+            """画第 k 支香：上开下合扇面的一支；L_k 为当前剩余总长（燃烧从顶端缩短）。"""
+            if alpha <= 0.002 or L_k <= 0.6 or not stick_parts:
+                return
+            part_full, ax = stick_parts[k]
+            y_trim = pad + (stick_len - float(L_k))
+            yi = int(round(max(0.0, min(float(part_full.height - 1), y_trim))))
+            if yi >= part_full.height - 1:
+                return
+            piece = part_full.crop((0, yi, part_full.width, part_full.height)) if yi > 0 else part_full
+            ay = (pad + stick_len) - yi
+            if k != 1:
+                ang = math.degrees(fan_theta if k == 0 else -fan_theta)
+                if abs(ang) > 0.001:
+                    piece = piece.rotate(ang, resample=Image.BICUBIC, center=(ax, ay), expand=False)
+            paste_sprite(piece, bx - ax, bottom_y - ay, alpha, clip=clip)
 
         # 1) 上方洒下的金色灵光光柱（拜礼与香火旺盛时更明显）
         origin_y = b + (H - 2 * b) * 0.07
@@ -8261,20 +14265,7 @@ class ArtApp:
                 d.ellipse((cx - rr * 0.86, halo_cy - rr * 0.53, cx + rr * 0.86, halo_cy + rr * 0.53),
                           outline=(255, 240, 196, int(ra * 0.45)), width=max(1, rw // 2))
 
-        rim_a = int(max(0, min(255, (85 * aura_env + 120 * bow * aura_env + 65 * bow_rush + 46 * burn_e)
-                                 * (0.72 + 0.28 * pulse))))
-        pad_r = b + max(2, int(2.5 * s))
-        if rim_a > 0 and W - 2 * pad_r > 8 and H - 2 * pad_r > 8:
-            rad_rim = max(4, int(9 * s))
-            rw_out = max(4, int(7.0 * s))
-            d.rounded_rectangle((pad_r - 1, pad_r - 1, W - pad_r, H - pad_r), radius=rad_rim + 1,
-                                outline=(255, 206, 110, int(rim_a * 0.30)), width=rw_out)
-            d.rounded_rectangle((pad_r, pad_r, W - 1 - pad_r, H - 1 - pad_r), radius=rad_rim,
-                                outline=(255, 224, 150, rim_a), width=max(2, int(3.2 * s)))
-            inset = max(1, int(2 * s))
-            d.rounded_rectangle((pad_r + inset, pad_r + inset, W - 1 - pad_r - inset, H - 1 - pad_r - inset),
-                                radius=max(3, int(7 * s)),
-                                outline=(255, 247, 218, int(rim_a * 0.55)), width=max(1, int(1.5 * s)))
+        # 内框金线已移除：拜礼时沿窗口内缘闪烁的圆角方框会像突然出现的方框，按要求不再绘制（保留下方暖色反光）
         # 内框下缘被香火映亮的暖色反光
         refl_a = int(max(0, min(255, 44 * aura + 28 * burn_e)))
         if refl_a > 0:
@@ -8287,80 +14278,107 @@ class ArtApp:
         # 3) 当前持香 / 插炉 / 燃烧状态（拜礼时手和香作为整体一起移动，香不会在手里上下滑动）
         enter = 1.0 - _smoothstep(0.0, 0.45, t)
         drop_now = drop_ins * _smoothstep(DROP[0], DROP[1], t)
+        bury_now = bury * _smoothstep(DROP[0], DROP[1], t)
         out_e = _smoothstep(OUT[0], OUT[1], t)
         dx_h = 20.0 * s * enter + 32.0 * s * out_e
         dy_inc = 16.0 * s * enter + 14.0 * s * b1 + 28.0 * s * b2 + drop_now
         dy_h = dy_inc + 4.0 * s * out_e
         hand_a = _smoothstep(0.0, 0.40, t) * (1.0 - out_e)
-        stick_a = _smoothstep(0.0, 0.36, t)
+        stick_a = _smoothstep(0.0, 0.36, t) * (1.0 - _smoothstep(CENSER_OUT[0] + 0.06, CENSER_OUT[1], t))
+        wood_lens = plan.get("wood_lens") or [stick_len * 0.236] * 3
         burning = t >= DROP[1]
+        # 手只下降到炉口；香束在插炉时多往下沉一截，把大部分木棍送入炉内（只露一小截）
+        stick_grip_now = (grip_y_home + 16.0 * s * enter + 14.0 * s * b1 + 28.0 * s * b2
+                          + drop_now + bury_now)
         if not burning:
-            grip_now = grip_y_home + dy_inc
+            grip_now = stick_grip_now
             lens = [stick_len, stick_len, stick_len]
         else:
             grip_now = grip_y_fixed
             lens = []
             for k in range(3):
+                wl_k = min(stick_len, float(wood_lens[k]))
                 if k < len(burn_sched):
                     st_k, du_k, ph_k = burn_sched[k]
                     if t <= st_k:
                         L_k = stick_len
                     elif t >= st_k + du_k:
-                        L_k = 0.0
+                        L_k = wl_k
                     else:
                         p_k = (t - st_k) / du_k
                         e_k = _smoothstep(0.0, 1.0, p_k)
                         e_k += 0.035 * math.sin(p_k * math.pi * 2.0 + ph_k) * math.sin(math.pi * p_k)
                         e_k = max(0.0, min(1.0, e_k))
-                        L_k = stick_len * (1.0 - e_k)
+                        L_k = wl_k + (stick_len - wl_k) * (1.0 - e_k)
                 else:
-                    L_k = max(0.0, stick_len * (1.0 - _smoothstep(BURN[0], BURN[1], t)))
+                    L_k = wl_k + (stick_len - wl_k) * (1.0 - _smoothstep(BURN[0], BURN[1], t))
                 lens.append(L_k)
-        tips_now = [(cx + (k - 1) * gap, grip_now - lens[k]) for k in range(3)]
+        fan_sin, fan_cos = math.sin(fan_theta), math.cos(fan_theta)
+        tips_now = []
+        for k in range(3):
+            bxk = cx + (k - 1) * fan_bottom_half
+            Lk = lens[k]
+            dxk = 0.0 if k == 1 else (-(Lk * fan_sin) if k == 0 else (Lk * fan_sin))
+            tips_now.append((bxk + dxk, grip_now - Lk * fan_cos))
+
+        # 拜礼金光放在双手/香束/香炉之前（背景层），避免半透明椭圆盖在双手上
+        if bow > 0.05 or bow_rush > 0.05:
+            gb = (bow * 0.65 + bow_rush) * aura_env
+            rr = (46.0 + 20.0 * bow) * s
+            soft_dot(cx, halo_cy, rr, (255, 205, 110), 88 * gb, squash=0.65)
 
         # 4) 香炉（先淡入，香烧完后慢慢淡出）
         censer_a = _smoothstep(0.02, 0.50, t) * (1.0 - _smoothstep(CENSER_OUT[0], CENSER_OUT[1], t))
         paste_sprite(plan["censer_img"], plan["c_left"], plan["c_top"], censer_a)
+        # 香炉口暖光画在双手/香束之前，避免半透明椭圆横在手腕上像一块挡板
+        if censer_a > 0.01 and (bow > 0.03 or burn_e > 0.03):
+            rw2 = cw * 0.33
+            d.ellipse((cx - rw2, rim_y - 5 * s, cx + rw2, rim_y + 5 * s),
+                      fill=(255, 206, 118, int(72 * censer_a * (bow + burn_e))))
 
-        # 5) 三支香束（与手共用同一张香束；持香阶段整束与双手一起移动，燃烧时三支各自错峰缩短）
-        if stick_a > 0.004:
-            bx_spr = cx - bundle.width / 2.0
-            all_full = all(L >= stick_len - 0.01 for L in lens)
-            if all_full:
-                # 持香/插炉前：整束香与双手保持固定相对位置，不单独伸缩
-                y_end = int(round(pad + stick_len + 1.5))
-                part = bundle.crop((0, 0, bundle.width, max(2, min(bundle.height, y_end))))
-                paste_sprite(part, bx_spr, grip_now - stick_len - pad, stick_a)
-            else:
-                # 错峰燃烧：按列切出每一支香，各自从当前燃点向下保留
-                for k in range(3):
-                    L_k = lens[k]
-                    if L_k <= 0.6:
-                        continue
-                    y_crop = int(round(pad + (stick_len - L_k)))
-                    if y_crop >= bundle.height - 2:
-                        continue
-                    col_center = bundle.width / 2.0 + (k - 1) * gap
-                    col_half = max(1.0, gap * 0.5)
-                    x0 = max(0, int(math.floor(col_center - col_half)))
-                    x1 = min(bundle.width, int(math.ceil(col_center + col_half)))
-                    if x1 <= x0:
-                        continue
-                    part = bundle.crop((x0, y_crop, x1, bundle.height))
-                    paste_x = (cx + (k - 1) * gap) - (col_center - x0)
-                    paste_sprite(part, paste_x, grip_now - L_k, stick_a)
-
-        # 6) 双手合握（在最上层，手指自然包住香的下端）→ 插炉后向右轻轻离开并淡出
+        # 5) 双手合握（先画手，再让木棍/香体压在手前，最后让大拇指压回木棍前）→ 插炉后向右轻轻离开并淡出
+        inner_clip = (b + 2, b + 2, W - b - 2, H - b - 2)
+        # 插炉后以炉口为遮挡线：没入香炉内部的木棍/香体下段不再画出来（像插进香灰里）
+        stick_clip = inner_clip
+        if t >= DROP[0]:
+            stick_clip = (inner_clip[0], inner_clip[1], inner_clip[2],
+                          max(inner_clip[1] + 1, int(math.floor(rim_y + 1.5 * s))))
         if hand_a > 0.004:
-            inner_clip = (b + 2, b + 2, W - b - 2, H - b - 2)
             paste_sprite(plan["hand_img"], hand_left0 + dx_h, hand_top0 + dy_h, hand_a, clip=inner_clip)
+
+        # 6) 三支香「上开下合」：上段香体略微散开成扇面，下段木棍在手里收拢捏合；
+        #    压在手的前面，大拇指再压回木棍前；燃烧时只从每支香体顶端缩短，底端位置不变
+        if stick_a > 0.004:
+            for k in (0, 2, 1):
+                L_k = lens[k]
+                if L_k <= 0.6:
+                    continue
+                bx_k = cx + (k - 1) * fan_bottom_half
+                paste_fan_stick(k, L_k, bx_k, grip_now, stick_a, clip=stick_clip)
+        # 6.5) 大拇指压在木棍前面：香体仍在手的前面，但拇指要按住/盖住下段木棍
+        if hand_a > 0.004 and plan.get("thumb_img") is not None:
+            paste_sprite(plan["thumb_img"], hand_left0 + dx_h, hand_top0 + dy_h, hand_a, clip=inner_clip)
 
         # 7) 香烟：点燃后袅袅升起，燃烧时被风压向左侧飘散
         d = ImageDraw.Draw(canvas, "RGBA")
         smoke_master = 1.0 - _smoothstep(SMOKE_FADE[0], SMOKE_FADE[1], t)
+        # 每支香当前是否仍在燃烧（香体未烧到木棍顶端）：供香头小红点与局部细烟共用
+        ember_lit = [0.0, 0.0, 0.0]
+        if stick_a > 0.004:
+            for k in range(3):
+                if lens[k] <= float(wood_lens[k]) + 0.6:
+                    continue
+                lit_a = stick_a
+                if burning and k < len(burn_sched):
+                    st_k, du_k, _ph_k = burn_sched[k]
+                    end_k = st_k + du_k
+                    lit_a *= (1.0 - _smoothstep(end_k - 0.02, end_k + 0.10, t))
+                elif not burning:
+                    lit_a *= _smoothstep(0.20, 0.55, t)
+                ember_lit[k] = max(0.0, min(1.0, lit_a))
+        wind = _smoothstep(BURN[0] - 0.10, BURN[0] + 0.30, t) if smoke_master > 0.01 else 0.0
         if smoke_master > 0.01:
             life = plan["puff_life"]
-            wind = _smoothstep(BURN[0] - 0.10, BURN[0] + 0.30, t)
             for (tb, ox, oy, seed, lit0) in plan["puffs"]:
                 age = t - tb
                 if age <= 0.0 or age >= life:
@@ -8373,12 +14391,12 @@ class ArtApp:
                 xx = ox + drift - pull + swirl
                 yy = (oy - up - wind * 5.0 * s * p
                       + wind * math.cos(seed * 1.1 + age * 2.0) * 12.0 * s * p)
-                rr = (3.4 + 14.5 * p + 7.0 * wind * p) * s
+                rr = (4.0 + 16.0 * p + 8.0 * wind * p) * s
                 fade = (1.0 - p) ** 1.05
-                dense = 0.55 + 0.65 * wind
-                aa = 42.0 * fade * min(1.0, age / 0.10) * lit0 * smoke_master * dense
+                dense = 0.72 + 0.55 * wind
+                aa = 84.0 * fade * min(1.0, age / 0.10) * lit0 * smoke_master * dense
                 if tb > BURN[0]:
-                    aa *= 1.22
+                    aa *= 1.15
                 rx = rr * (1.10 + 0.75 * wind * p * (0.6 + 0.4 * math.sin(seed + age * 3.0)))
                 ry = rr * (0.66 + 0.10 * math.sin(seed * 1.9 + age * 2.2))
                 if aa > 0.8 and rx > 0.3:
@@ -8388,31 +14406,50 @@ class ArtApp:
                               fill=(240, 234, 220, int(max(0, min(200, aa * 0.64)))))
                     d.ellipse((xx - rx * 0.58, yy - ry * 0.58, xx + rx * 0.58, yy + ry * 0.58),
                               fill=(245, 240, 228, int(max(0, min(210, aa * 0.42)))))
-
-        # 8) 香头火光、燃烧爆闪与拜礼金光（三支香各自随自己的燃点移动，烧完即熄）
-        if stick_a > 0.02:
-            for j in range(3):
-                if lens[j] <= 0.5:
+            # 每支仍燃烧的香头正上方都有一缕对应的细烟，紧接小红点往上飘（先竖直再随风偏左）
+            for k in range(3):
+                lit_a = ember_lit[k]
+                if lit_a <= 0.02:
                     continue
-                tx, ty = tips_now[j]
-                rr = max(2.0, (4.4 + 1.3 * math.sin(t * 25.0 + j * 1.9) + 2.5 * bow + 2.2 * burn_e) * s)
-                soft_dot(tx, ty, rr, (255, 126, 36), 170 * stick_a * (1.0 + 0.35 * burn_e))
-                if burn_e > 0.05:
-                    fh = (9.0 + 5.0 * math.sin(t * 31.0 + j * 1.8)) * s * burn_e
-                    fw = max(1.6, 2.2 * s) * (0.8 + 0.3 * burn_e)
-                    d.polygon([(tx - fw, ty), (tx + fw, ty), (tx, ty - fh)],
-                              fill=(255, 168, 54, int(185 * burn_e * stick_a)))
-                core = max(1.4, (2.1 + 0.6 * burn_e) * s)
-                d.ellipse((tx - core, ty - core, tx + core, ty + core),
-                          fill=(255, 244, 192, int(238 * stick_a)))
-        if bow > 0.05 or bow_rush > 0.05:
-            gb = (bow * 0.65 + bow_rush) * aura_env
-            rr = (46.0 + 20.0 * bow) * s
-            soft_dot(cx, halo_cy, rr, (255, 205, 110), 88 * gb, squash=0.65)
-        if censer_a > 0.01 and (bow > 0.03 or burn_e > 0.03):
-            rw2 = cw * 0.33
-            d.ellipse((cx - rw2, rim_y - 5 * s, cx + rw2, rim_y + 5 * s),
-                      fill=(255, 206, 118, int(72 * censer_a * (bow + burn_e))))
+                tx, ty = tips_now[k]
+                for j in range(9):
+                    q = (t * (0.90 + 0.04 * k) + j / 9.0 + k * 0.13) % 1.0
+                    yy = ty - (2.0 + 36.0 * q) * s
+                    sway = math.sin(q * 5.2 + t * 2.0 + k * 1.7) * (0.5 + 3.8 * q) * s
+                    xx = tx + sway - wind * (2.5 + 13.0 * q) * q * s
+                    rr = (1.35 + 3.2 * q) * s
+                    aa = int(max(0.0, 110.0 * ((1.0 - q) ** 1.12) * lit_a * smoke_master))
+                    if aa > 1:
+                        d.ellipse((xx - rr * 1.45, yy - rr * 1.15, xx + rr * 1.45, yy + rr * 1.15),
+                                  fill=(236, 231, 220, int(aa * 0.34)))
+                        d.ellipse((xx - rr, yy - rr * 0.95, xx + rr, yy + rr * 0.95),
+                                  fill=(245, 241, 232, int(aa * 0.72)))
+                        d.ellipse((xx - rr * 0.60, yy - rr * 0.58, xx + rr * 0.60, yy + rr * 0.58),
+                                  fill=(250, 247, 240, int(aa * 0.38)))
+
+        # 8) 香头小红点：紧贴在仍在燃烧的香头顶端，点燃发红、熄灭/烧到木棍后淡出
+        for k in range(3):
+            lit_a = ember_lit[k]
+            if lit_a <= 0.02:
+                continue
+            tx, ty = tips_now[k]
+            fl = 0.84 + 0.16 * math.sin(t * 14.0 + k * 2.1)
+            r_ember = max(1.35, 2.05 * s)
+            ecx = tx
+            ecy = ty + max(0.7, 0.80 * r_ember)
+            r_glow = max(2.2, 3.8 * s) * (0.92 + 0.08 * fl)
+            d.ellipse((ecx - r_glow * 1.75, ecy - r_glow * 1.30, ecx + r_glow * 1.75, ecy + r_glow * 1.30),
+                      fill=(255, 54, 16, int(40 * lit_a * fl)))
+            d.ellipse((ecx - r_glow, ecy - r_glow * 0.82, ecx + r_glow, ecy + r_glow * 0.82),
+                      fill=(255, 72, 20, int(96 * lit_a * fl)))
+            d.ellipse((ecx - r_ember, ecy - r_ember * 0.92, ecx + r_ember, ecy + r_ember * 0.92),
+                      fill=(255, 46, 14, int(248 * lit_a)))
+            r_core = r_ember * 0.58
+            d.ellipse((ecx - r_core, ecy - r_core, ecx + r_core, ecy + r_core),
+                      fill=(255, 128, 40, int(240 * lit_a)))
+            r_hot = max(0.5, r_ember * 0.28)
+            d.ellipse((ecx - r_hot, ecy - r_hot, ecx + r_hot, ecy + r_hot),
+                      fill=(255, 224, 150, int(235 * lit_a)))
 
         # 9) 被风吹散的细火星与风痕
         if BURN[0] < t < BURN[1] + 0.95:
@@ -8449,9 +14486,502 @@ class ArtApp:
         # 10) 全局暖金显灵薄光（跟着呼吸、拜礼与香火变化）
         veil_a = int(max(0, min(55, 16 * aura_env + 12 * bow_rush + 14 * bow + 10 * burn_e)))
         if veil_a > 0:
+            if use_layer:
+                # 透明图层上不能整屏盖半透明遮罩（会盖掉之前画的香与手）；先给底图染暖再叠香仪层
+                base_t = base.copy()
+                try:
+                    ImageDraw.Draw(base_t, "RGBA").rectangle((0, 0, W, H), fill=(255, 205, 120, veil_a))
+                except Exception:
+                    pass
+                return self._border_smoke_finish(self._composite_incense_layer(base_t, canvas))
             d.rectangle((0, 0, W, H), fill=(255, 205, 120, veil_a))
+        if use_layer:
+            return self._border_smoke_finish(self._composite_incense_layer(base, canvas))
+        return self._border_smoke_finish(canvas)
 
-        return canvas
+    @staticmethod
+    def _panxiang_sway(t):
+        """吊挂盘香的轻摆角度（度）：入场先荡两下再慢慢稳下来。"""
+        t = max(0.0, float(t))
+        settle = 1.0 - math.exp(-t / 0.38)
+        return settle * (3.6 * math.exp(-t / 1.1) * math.sin(t * 3.3) + 0.75 * math.sin(t * 1.65 + 0.2))
+
+    @staticmethod
+    def _panxiang_points(r_out, r_in, turns, p0=0.0, p1=1.0, n=240):
+        """阿基米德螺线局部坐标：p=0 在外端（底部），p=1 在内端上方吊点原点。"""
+        pts = []
+        n = max(2, int(n))
+        for i in range(n + 1):
+            p = p0 + (p1 - p0) * (i / float(n))
+            ang = math.pi / 2.0 - math.tau * turns * p
+            r = r_out + (r_in - r_out) * p
+            pts.append((r * math.cos(ang), r * math.sin(ang) + r_in))
+        return pts
+
+    @classmethod
+    def _panxiang_point(cls, geo, p, t):
+        """给定燃烧进度 p（0 外端 → 1 内端）与时刻 t，返回燃点在窗口里的坐标。"""
+        p = max(0.0, min(1.0, float(p)))
+        r_out, r_in, turns = geo["r_out"], geo["r_in"], geo["turns"]
+        ang = math.pi / 2.0 - math.tau * turns * p
+        r = r_out + (r_in - r_out) * p
+        lx = r * math.cos(ang)
+        ly = r * math.sin(ang) + r_in
+        a = math.radians(cls._panxiang_sway(t))
+        ca, sa = math.cos(a), math.sin(a)
+        return (geo["pivot_x"] + lx * ca - ly * sa,
+                geo["pivot_y"] + lx * sa + ly * ca)
+
+    def _draw_panxiang_overlay(self, canvas, geo, t, alpha, sway, clip=None):
+        """在 2x 透明层上画盘香：已烧过的一段留淡香灰影，未烧的一段为连续立体香身。"""
+        bs, be = geo.get("burn", (0.80, 5.55))
+        p_now = max(0.0, min(1.0, (t - bs) / max(0.001, be - bs)))
+        r_out, r_in, turns = geo["r_out"], geo["r_in"], geo["turns"]
+        wln = geo["width"]
+        pivot_x, pivot_y = geo["pivot_x"], geo["pivot_y"]
+        margin = int(math.ceil(r_out * 0.14)) + int(math.ceil(wln * 2.2)) + 10
+        x0 = int(math.floor(pivot_x - r_out - margin))
+        x1 = int(math.ceil(pivot_x + r_out + margin))
+        y0 = int(math.floor(pivot_y - margin))
+        y1 = int(math.ceil(pivot_y + r_out + r_in + margin))
+        if clip is not None:
+            x0 = max(x0, int(clip[0])); y0 = max(y0, int(clip[1]))
+            x1 = min(x1, int(clip[2])); y1 = min(y1, int(clip[3]))
+        x0 = max(0, x0); y0 = max(0, y0)
+        x1 = min(canvas.width, x1); y1 = min(canvas.height, y1)
+        if x1 <= x0 + 2 or y1 <= y0 + 2:
+            return
+        SC = 2
+        ow, oh = (x1 - x0) * SC, (y1 - y0) * SC
+        ov = Image.new("RGBA", (ow, oh), (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov, "RGBA")
+        a_rad = math.radians(sway)
+        ca, sa = math.cos(a_rad), math.sin(a_rad)
+
+        def to_ov(lx, ly):
+            wx = pivot_x + lx * ca - ly * sa
+            wy = pivot_y + lx * sa + ly * ca
+            return ((wx - x0) * SC, (wy - y0) * SC)
+
+        # 1) 已烧完的香灰痕迹（很淡的一条，仍沿螺旋，证明火头走过哪里）
+        if p_now > 0.004:
+            n_ash = max(12, int(240 * p_now))
+            pts_l = self._panxiang_points(r_out, r_in, turns, 0.0, p_now, n_ash)
+            pts = [to_ov(px, py) for px, py in pts_l]
+            od.line(pts, fill=(214, 206, 192, int(128 * alpha)),
+                    width=max(1, int(round(wln * 0.60 * SC))), joint="curve")
+        # 2) 尚未烧到的盘香：柔光托底 + 暗边 + 暖褐主体 + 偏上高光，一条连续螺旋
+        if p_now < 0.996:
+            n_rem = max(24, int(240 * (1.0 - p_now)) + 8)
+            pts_l = self._panxiang_points(r_out, r_in, turns, p_now, 1.0, n_rem)
+            pts = [to_ov(px, py) for px, py in pts_l]
+            Wc = max(3, int(round(wln * SC)))
+            od.line(pts, fill=(255, 188, 96, int(46 * alpha)), width=Wc + 14, joint="curve")
+            od.line(pts, fill=(44, 20, 10, int(235 * alpha)), width=Wc + 6, joint="curve")
+            od.line(pts, fill=(158, 94, 54, int(255 * alpha)), width=Wc, joint="curve")
+            hp = [(px - Wc * 0.16, py - Wc * 0.14) for px, py in pts]
+            od.line(hp, fill=(250, 200, 132, int(245 * alpha)),
+                    width=max(2, int(round(Wc * 0.36))), joint="curve")
+            # 靠外沿一条窄暖光，让香身在亮背景上也有体积
+            dp = [(px + Wc * 0.18, py + Wc * 0.16) for px, py in pts]
+            od.line(dp, fill=(96, 48, 24, int(170 * alpha)),
+                    width=max(1, int(round(Wc * 0.22))), joint="curve")
+        small = ov.resize((x1 - x0, y1 - y0), Image.LANCZOS)
+        if canvas.mode == "RGBA":
+            canvas.alpha_composite(small, (x0, y0))
+        else:
+            canvas.paste(small, (x0, y0), small)
+
+    def _render_panxiang_frame(self, base, plan, u):
+        """盘香上香：吊挂的盘香在香炉上方轻摆，外端火头沿螺旋烧向内端，青烟上升，香灰与香炉淡出。"""
+        W, H = base.size
+        s = plan["s"]; b = plan["b"]; cx = plan["cx"]; rim_y = plan["rim_y"]
+        u = max(0.0, min(1.0, float(u)))
+        t = u * float(INCENSE_RITUAL_TOTAL)
+        plan_t = plan.get("BURN", (0.80, 5.55))
+        bs, be = plan_t[0], plan_t[1]
+        CENSER_OUT = plan.get("CENSER_OUT", (5.72, 6.90))
+        SMOKE_FADE = plan.get("SMOKE_FADE", (5.58, 6.80))
+        geo = plan["coil_geo"]
+        _tx_sc, _tx_pct = getattr(self, "_incense_tx", None) or (1.0, 0.0)
+        use_layer = (abs(float(_tx_sc) - 1.0) > 0.001 or abs(float(_tx_pct)) > 0.05)
+        canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0)) if use_layer else base.copy()
+        d = ImageDraw.Draw(canvas, "RGBA")
+
+        def paste_sprite(src, x, y, alpha=1.0, clip=None):
+            if alpha <= 0.002:
+                return
+            x = int(round(x)); y = int(round(y))
+            x_min, y_min, x_max, y_max = (0, 0, canvas.width, canvas.height)
+            if clip is not None:
+                x_min = max(x_min, int(clip[0])); y_min = max(y_min, int(clip[1]))
+                x_max = min(x_max, int(clip[2])); y_max = min(y_max, int(clip[3]))
+            if x_max <= x_min or y_max <= y_min:
+                return
+            sx0 = max(0, x_min - x); sy0 = max(0, y_min - y)
+            dx0 = max(x_min, x); dy0 = max(y_min, y)
+            w = min(src.width - sx0, x_max - dx0)
+            h = min(src.height - sy0, y_max - dy0)
+            if w <= 0 or h <= 0:
+                return
+            if sx0 or sy0 or w != src.width or h != src.height:
+                part = src.crop((sx0, sy0, sx0 + w, sy0 + h))
+            else:
+                part = src
+            if alpha < 0.999:
+                part = part.copy()
+                part.putalpha(part.getchannel("A").point(lambda v: int(v * max(0.0, min(1.0, alpha)))))
+            if canvas.mode == "RGBA":
+                canvas.alpha_composite(part, (dx0, dy0))
+            else:
+                canvas.paste(part, (dx0, dy0), part)
+
+        def soft_dot(x, y, r, col, a, squash=1.0):
+            if a <= 0.5 or r <= 0.2:
+                return
+            a = max(0.0, min(255.0, a))
+            r1 = r * 1.85
+            d.ellipse((x - r1, y - r1 * squash, x + r1, y + r1 * squash), fill=(col[0], col[1], col[2], int(a * 0.26)))
+            d.ellipse((x - r, y - r * squash, x + r, y + r * squash), fill=(col[0], col[1], col[2], int(a * 0.55)))
+            r2 = r * 0.50
+            d.ellipse((x - r2, y - r2 * squash, x + r2, y + r2 * squash), fill=(col[0], col[1], col[2], int(a * 0.85)))
+
+        pulse = 0.80 + 0.20 * math.sin((t * 2.3 + 0.15) * math.pi)
+        aura_env = _smoothstep(0.05, 0.50, t) * (1.0 - _smoothstep(CENSER_OUT[0] + 0.35, CENSER_OUT[1], t))
+        aura = aura_env * (0.40 + 0.14 * pulse)
+
+        # 顶部洒下的暖金光柱
+        origin_y = b + (H - 2 * b) * 0.045
+        ray_alpha = int(max(0, min(255, 16 * aura + 9 * aura_env)))
+        if ray_alpha > 0:
+            for k in range(-4, 5):
+                xb = cx + k * W * 0.145
+                wd = W * (0.055 + 0.010 * (abs(k) % 2))
+                d.polygon([(cx - 4 * s, origin_y), (xb, H), (xb + wd, H)], fill=(255, 226, 156, ray_alpha))
+
+        # 盘香身后暖光晕
+        ccy = geo["pivot_y"] + geo["r_in"] + geo["r_out"] * 0.42
+        if aura > 0.012:
+            for k in range(10, 0, -1):
+                rx = (10.0 + k * 6.4) * s
+                aa = int(max(0, min(120, (1.4 + 0.60 * k) * aura)))
+                if aa > 0:
+                    d.ellipse((cx - rx, ccy - rx * 0.88, cx + rx, ccy + rx * 0.88), fill=(255, 180, 70, aa))
+
+        # 画面内缘金线已移除：避免盘香上香时沿窗口内缘闪现方框
+
+        # 香炉
+        censer_a = _smoothstep(0.02, 0.50, t) * (1.0 - _smoothstep(CENSER_OUT[0], CENSER_OUT[1], t))
+        paste_sprite(plan["censer_img"], plan["c_left"], plan["c_top"], censer_a)
+
+        # 吊绳、顶部小结与吊钩
+        coil_a = _smoothstep(0.03, 0.55, t) * (1.0 - _smoothstep(6.05, 6.95, t))
+        sway = self._panxiang_sway(t)
+        pivot = (geo["pivot_x"], geo["pivot_y"])
+        if coil_a > 0.01:
+            ax = cx
+            ay = geo.get("anchor_y", b + 10 * s)
+            if ay > pivot[1] - 8:
+                ay = max(b + 3, pivot[1] - 8)
+            d.line([(ax, ay), (pivot[0], pivot[1])], fill=(128, 20, 22, int(230 * coil_a)),
+                   width=max(2, int(round(2.6 * s))))
+            d.line([(ax, ay), (pivot[0], pivot[1])], fill=(248, 200, 112, int(210 * coil_a)),
+                   width=max(1, int(round(1.1 * s))))
+            kr = max(2.6, 4.2 * s)
+            d.ellipse((ax - kr, ay - kr * 0.4, ax + kr, ay + kr * 1.6),
+                      outline=(250, 210, 124, int(235 * coil_a)), width=max(1, int(round(1.5 * s))))
+            hr = max(2.6, 4.0 * s)
+            d.ellipse((pivot[0] - hr, pivot[1] - hr * 1.25, pivot[0] + hr, pivot[1] + hr * 0.95),
+                      outline=(248, 208, 120, int(240 * coil_a)), width=max(1, int(round(1.5 * s))))
+            self._draw_panxiang_overlay(canvas, geo, t, coil_a, sway,
+                                        clip=(b + 1, b + 1, W - b - 1, H - b - 1))
+            d = ImageDraw.Draw(canvas, "RGBA")
+
+        # 火头：红热光点 + 细焰 + 零星落灰
+        p_now = max(0.0, min(1.0, (t - bs) / max(0.001, be - bs)))
+        ember_on = _smoothstep(0.35, 0.80, t) * (1.0 - _smoothstep(be + 0.05, be + 0.55, t))
+        if ember_on > 0.01 and coil_a > 0.01:
+            ex, ey = self._panxiang_point(geo, p_now, t)
+            flick = 0.86 + 0.14 * math.sin(t * 27.0)
+            rr = max(2.0, (4.4 * flick + 1.2) * s)
+            soft_dot(ex, ey, rr, (255, 122, 34), 165 * ember_on * coil_a)
+            core = max(1.3, 2.0 * s)
+            d.ellipse((ex - core, ey - core, ex + core, ey + core), fill=(255, 246, 198, int(240 * ember_on * coil_a)))
+            if 0.0 < p_now < 1.0:
+                fh = (5.5 + 2.2 * math.sin(t * 31.0)) * s * ember_on
+                fw = max(1.3, 1.8 * s)
+                d.polygon([(ex - fw, ey), (ex + fw, ey), (ex, ey - fh)], fill=(255, 178, 62, int(175 * ember_on * coil_a)))
+            if 0.02 < p_now < 0.99:
+                for k in range(5):
+                    ph = ((t - bs) * 0.72 + k * 0.23) % 1.0
+                    ax2 = ex + math.sin(k * 2.1 + ph * 6.0) * (5.0 + 10.0 * ph) * s - 3.5 * s * ph
+                    ay2 = ey + (4.0 + 34.0 * ph) * s
+                    aa = int(max(0, min(170, 120 * (1.0 - ph) * ember_on * coil_a)))
+                    if aa > 1:
+                        rr2 = max(0.8, (1.5 - 0.6 * ph) * s)
+                        d.ellipse((ax2 - rr2, ay2 - rr2, ax2 + rr2, ay2 + rr2), fill=(222, 214, 198, aa))
+
+        # 香烟：沿火头走过的位置一路留下上升的烟团
+        smoke_master = 1.0 - _smoothstep(SMOKE_FADE[0], SMOKE_FADE[1], t)
+        if smoke_master > 0.01:
+            life = plan.get("puff_life", 1.9)
+            for (tb, ox, oy, seed, lit0) in plan.get("puffs", []):
+                age = t - tb
+                if age <= 0.0 or age >= life:
+                    continue
+                p = age / life
+                up = (12.0 + 86.0 * p) * s
+                drift = math.sin(seed * 1.55 + age * 2.3) * (2.5 + 16.0 * p) * s
+                xx = ox + drift
+                yy = oy - up
+                rr = (2.8 + 12.8 * p) * s
+                fade = (1.0 - p) ** 1.05
+                aa = 105.0 * fade * min(1.0, age / 0.10) * lit0 * smoke_master
+                rx = rr * (1.12 + 0.40 * p)
+                ry = rr * (0.66 + 0.10 * math.sin(seed * 1.9 + age * 2.2))
+                if aa > 0.8:
+                    d.ellipse((xx - rx * 1.45, yy - ry * 1.45, xx + rx * 1.45, yy + ry * 1.45),
+                              fill=(235, 229, 214, int(max(0, min(180, aa * 0.38)))))
+                    d.ellipse((xx - rx, yy - ry, xx + rx, yy + ry),
+                              fill=(240, 234, 220, int(max(0, min(200, aa * 0.66)))))
+                    d.ellipse((xx - rx * 0.58, yy - ry * 0.58, xx + rx * 0.58, yy + ry * 0.58),
+                              fill=(245, 240, 228, int(max(0, min(210, aa * 0.44)))))
+
+        # 香炉口暖光与整体薄金显灵光
+        if censer_a > 0.01 and aura_env > 0.05:
+            rw2 = plan["cw"] * 0.33
+            d.ellipse((cx - rw2, rim_y - 5 * s, cx + rw2, rim_y + 5 * s),
+                      fill=(255, 206, 118, int(60 * censer_a * aura_env * pulse)))
+        veil_a = int(max(0, min(45, 14 * aura_env * pulse + 10 * aura_env)))
+        if veil_a > 0:
+            if use_layer:
+                base_t = base.copy()
+                try:
+                    ImageDraw.Draw(base_t, "RGBA").rectangle((0, 0, W, H), fill=(255, 205, 120, veil_a))
+                except Exception:
+                    pass
+                return self._border_smoke_finish(self._composite_incense_layer(base_t, canvas))
+            d.rectangle((0, 0, W, H), fill=(255, 205, 120, veil_a))
+        if use_layer:
+            return self._border_smoke_finish(self._composite_incense_layer(base, canvas))
+        return self._border_smoke_finish(canvas)
+
+    def _border_smoke_on(self):
+        if not bool(self.cfg.get("border_smoke_enabled", True)):
+            return False
+        try:
+            return float(self.cfg.get("border_smoke_density", 0.75)) > 0.01
+        except Exception:
+            return True
+
+    def _draw_border_smoke(self, card, t_abs):
+            """在现有边框上叠加一层缓慢上浮的淡烟：底部是一条持续的烟线，烟从线上冒起；最底与左右两侧下端较浓，往上渐淡。正中间先竖直冒起一小段，再向左右两边散开，越往上中间越稀疏。"""
+            if card is None:
+                return card
+            try:
+                dens = max(0.0, min(2.0, float(self.cfg.get("border_smoke_density", 0.75))))
+            except Exception:
+                dens = 0.75
+            if dens <= 0.01:
+                return card
+            if card.mode != "RGB":
+                card = card.convert("RGB")
+            W, H = card.size
+            if W < 80 or H < 60:
+                return card
+            try:
+                b = max(4, int(self._frame_b(W, H)))
+            except Exception:
+                b = 12
+            mask = Image.new("L", (W, H), 0)
+            md = ImageDraw.Draw(mask)
+
+            def _rnd(i, k):
+                v = math.sin((i + 1) * 12.9898 + (k + 1) * 78.233) * 43758.5453
+                return v - math.floor(v)
+
+            def _sstep(e0, e1, x):
+                u = max(0.0, min(1.0, (x - e0) / float(max(1e-6, e1 - e0))))
+                return u * u * (3.0 - 2.0 * u)
+
+            def _center_gate(x, y):
+                """中间→上方逐渐收淡；靠近底部时正中允许正常可见。"""
+                frac = max(0.0, min(1.0, (H - b - 4 - y) / float(max(1, H - 2 * b))))
+                side = abs(x - W * 0.5) / float(max(1, W * 0.5))
+                sm = _sstep(0.26, 0.48, side)
+                gate_c = 1.0 - 0.80 * _sstep(0.115, 0.46, frac)
+                return gate_c * (1.0 - sm) + sm
+
+            period = 11.5
+            puffs = []
+            # A) 正中偏下“先直线冒起，再向左右散开”的烟团（12 团）
+            for i in range(12):
+                r1, r2, r3, r4, r5 = (_rnd(i + 100, k) for k in range(5))
+                p = (t_abs / period + i * 0.61803398875) % 1.0
+                left = (i % 2 == 0)
+                sx = W * (0.26 + 0.48 * r1) if left else W * (0.26 + 0.48 * r1)
+                sx = max(W * 0.24, min(W * 0.76, sx))
+                tx = (b + W * (0.025 + 0.095 * r2)) if left else (W - b - W * (0.025 + 0.095 * r2))
+                # 前 10% 几乎竖直向上冒起，之后逐渐被两边吸走
+                spread = _sstep(0.13, 0.68, p)
+                x = sx + (tx - sx) * spread + math.sin(p * 6.283 * 1.6 + r2 * 6.283) * W * 0.020 * p
+                rise = (H - 2 * b) * (0.02 + 0.82 * p)
+                y = H - b - 4 - rise + math.sin(p * 3.0 + r3 * 6.283) * H * 0.008 * (0.3 + p)
+                size = W * (0.050 + 0.115 * (p ** 0.72)) * (0.78 + 0.48 * r4)
+                env = (math.sin(math.pi * p) ** 0.82) * min(1.0, p / 0.10 + 0.06) * min(1.0, (1.0 - p) / 0.16 + 0.04)
+                alpha = env * (0.66 + 0.44 * r5) * _center_gate(x, y) * (1.12 - 0.22 * p)
+                if alpha > 0.018:
+                    puffs.append((alpha, x, y, size * 0.80, size * 1.62, False))
+            # B) 底部两侧与左右下端的浓烟团（18 团）
+            for i in range(18):
+                idx = i + 200
+                r1, r2, r3, r4, r5 = (_rnd(idx, k) for k in range(5))
+                p = (t_abs / period + i * 0.61803398875) % 1.0
+                left = (i % 2 == 0)
+                if i < 12:
+                    sx = W * (0.05 + 0.30 * r1) if left else W * (0.65 + 0.30 * r1)
+                    tx = (b + W * (0.010 + 0.065 * r2)) if left else (W - b - W * (0.010 + 0.065 * r2))
+                else:
+                    # 底部离中间稍近些的起点，也会往同侧边缘滑走
+                    sx = W * (0.18 + 0.20 * r1) if left else W * (0.62 + 0.20 * r1)
+                    tx = (b + W * (0.018 + 0.055 * r2)) if left else (W - b - W * (0.018 + 0.055 * r2))
+                u = _sstep(0.0, 0.42, p)
+                x = sx + (tx - sx) * u + math.sin(p * 6.283 * 1.4 + r2 * 6.283) * W * 0.016 * (0.35 + p)
+                rise = (H - 2 * b) * (0.04 + 0.80 * (p ** 1.08))
+                y = H - b - 4 - rise + math.sin(p * 3.2 + r3 * 6.283) * H * 0.011
+                size = W * (0.052 + 0.108 * (p ** 0.75)) * (0.75 + 0.50 * r4)
+                env = (math.sin(math.pi * p) ** 0.84) * min(1.0, p / 0.09 + 0.05) * min(1.0, (1.0 - p) / 0.16 + 0.04)
+                alpha = env * (0.60 + 0.40 * r5) * _center_gate(x, y) * (1.08 - 0.30 * p)
+                if alpha > 0.018:
+                    puffs.append((alpha, x, y, size * 0.82, size * 1.55, False))
+            # C) 细长烟丝（14 条，沿两侧与底部往上拉长）
+            for i in range(14):
+                idx = i + 300
+                r1, r2, r3, r4 = (_rnd(idx, k) for k in range(4))
+                p = (t_abs / period + i * 0.61803398875) % 1.0
+                left = (i % 2 == 0)
+                if i < 8:
+                    sx = W * (0.08 + 0.20 * r1) if left else W * (0.72 + 0.20 * r1)
+                    tx = (b + W * (0.006 + 0.040 * r2)) if left else (W - b - W * (0.006 + 0.040 * r2))
+                else:
+                    sx = W * (0.28 + 0.20 * r1) if left else W * (0.52 + 0.20 * r1)
+                    tx = (b + W * (0.012 + 0.050 * r2)) if left else (W - b - W * (0.012 + 0.050 * r2))
+                u = _sstep(0.03, 0.50, p)
+                x = sx + (tx - sx) * u + math.sin(p * 9.0 + r2 * 6.283) * W * 0.012
+                rise = (H - 2 * b) * (0.03 + 0.80 * p)
+                y = H - b - 4 - rise
+                size = W * (0.018 + 0.048 * p) * (0.80 + 0.40 * r3)
+                env = (math.sin(math.pi * p) ** 1.15) * 0.82
+                alpha = env * (0.46 + 0.38 * r4) * _center_gate(x, y) * (1.05 - 0.22 * p)
+                if alpha > 0.018:
+                    puffs.append((alpha, x, y, size * 0.50, size * 2.05, True))
+            puffs.sort(key=lambda q: q[0])
+            # D) 底部烟线：整条底边内侧都有一层薄雾，烟看起来是从这条线上持续冒出来的
+            for jlayer, (fillv, wfrac) in enumerate(((44, 0.060), (34, 0.105))):
+                pts = []
+                for x in range(b + int(W * 0.02), W - b - int(W * 0.02), 12):
+                    frac = (x - b) / float(max(1, W - 2 * b))
+                    wave = math.sin(frac * 7.0 + t_abs * 0.22 + jlayer * 1.8) * H * 0.007
+                    pts.append((x, H - b - 7 - 5 * jlayer + wave))
+                if len(pts) >= 2:
+                    md.line(pts, fill=fillv, width=max(4, int(H * wfrac)), joint="curve")
+            # E) 沿左右两侧往上爬的连续烟带（越往上越淡，由烟团和 gate 一起收淡）
+            for left in (True, False):
+                for j in range(2):
+                    pts = []
+                    for yy in range(H - b - 5, max(b - 12, 0), -12):
+                        frac = max(0.0, min(1.0, (H - b - 4 - yy) / float(max(1, H - 2 * b))))
+                        bx = (b + W * (0.030 + 0.035 * j)) if left else (W - b - W * (0.030 + 0.035 * j))
+                        wave = math.sin(frac * 8.0 + t_abs * 0.25 * (1.0 + 0.15 * j) + j * 1.9 + (0.0 if left else 2.3))
+                        bx += wave * W * (0.010 + 0.016 * frac)
+                        pts.append((bx, yy))
+                    if len(pts) >= 2:
+                        md.line(pts, fill=(34 + 8 * j), width=max(4, int(W * 0.062)), joint="curve")
+            for alpha, x, y, rx, ry, front in puffs:
+                if y + ry < 0 or y - ry > H:
+                    continue
+                val = int(max(0, min(255, 255.0 * alpha * (0.52 if not front else 0.68))))
+                if val <= 0:
+                    continue
+                md.ellipse((x - rx, y - ry, x + rx, y + ry), fill=val)
+                if front:
+                    md.ellipse((x - rx * 0.36, y - ry * 0.86, x + rx * 0.36, y + ry * 0.86),
+                               fill=min(255, int(val * 0.50)))
+            mask = mask.filter(ImageFilter.GaussianBlur(max(3.0, W * 0.028)))
+            # 浓淡曲线：50% 已看得出烟，100% 雾感明显，200% 变成能隐约看到轮廓的大雾
+            factor = min(1.0, max(0.0, 0.60 * dens + 0.10 * dens * dens))
+            mask = mask.point(lambda v: int(min(255, v * factor)))
+            veil_amt = max(0.0, 0.08 * dens + 0.105 * dens * dens)
+            if veil_amt > 0.01:
+                gw, gh = max(24, W // 12), max(36, H // 12)
+                vim = Image.new("L", (gw, gh), 0)
+                vpx = vim.load()
+                for gy in range(gh):
+                    fy = gy / float(max(1, gh - 1))
+                    vgrad = 0.14 + 0.86 * (fy ** 1.55)
+                    for gx in range(gw):
+                        fx = gx / float(max(1, gw - 1))
+                        cloud = (0.58
+                                 + 0.22 * math.sin(fx * 8.6 + 1.3 + t_abs * 0.11)
+                                 + 0.18 * math.sin(fy * 5.2 - fx * 3.1 + t_abs * 0.09 + 0.7)
+                                 + 0.10 * math.sin(fx * 15.0 + fy * 7.0 - t_abs * 0.07))
+                        cloud = max(0.18, min(1.12, cloud))
+                        vpx[gx, gy] = int(max(0, min(255, 255.0 * veil_amt * vgrad * cloud)))
+                veil = vim.resize((W, H), Image.BICUBIC)
+                mask = ImageChops.screen(mask, veil)
+            if mask.getbbox() is None:
+                return card
+            smoke = Image.new("RGBA", (W, H), (240, 241, 239, 0))
+            smoke.putalpha(mask)
+            return Image.alpha_composite(card.convert("RGBA"), smoke).convert("RGB")
+
+    def _border_smoke_finish(self, img):
+        """给上香仪式返回帧也叠上同一层边框淡烟，保证仪式期间烟雾不中断。"""
+        if img is not None and self._border_smoke_on():
+            try:
+                return self._draw_border_smoke(img.convert("RGB"), time.time())
+            except Exception:
+                pass
+        return img
+
+    def _smoke_kick(self):
+        try:
+            if getattr(self, "_smoke_job_running", False):
+                return
+            if not self._border_smoke_on():
+                return
+            self._smoke_job_running = True
+            self.root.after(120, self._smoke_loop)
+        except Exception:
+            self._smoke_job_running = False
+
+    def _smoke_loop(self):
+        delay = None
+        try:
+            if self._border_smoke_on() and getattr(self, "_clean_card", None) is not None:
+                if (self.hidden or getattr(self, "_incense_active", False)
+                        or getattr(self, "_incense_preview_active", False)
+                        or getattr(self, "overlay_active", False)):
+                    delay = 320
+                else:
+                    card = self._draw_border_smoke(self._clean_card, time.time())
+                    self.tk_img = ImageTk.PhotoImage(card)
+                    try:
+                        if self._main_img_id is not None:
+                            self.canvas.itemconfig(self._main_img_id, image=self.tk_img)
+                    except Exception:
+                        pass
+                    delay = 110 if self.hovering else 150
+        except Exception:
+            delay = None
+        finally:
+            try:
+                if delay is None:
+                    self._smoke_job_running = False
+                else:
+                    self.root.after(delay, self._smoke_loop)
+            except Exception:
+                self._smoke_job_running = False
 
     def _fx_theme_on(self):
         return bool(self.cfg.get("theme_fx", True)) and item_theme(getattr(self, "current", None)) == THEME_GUANYU
@@ -8711,7 +15241,7 @@ class ArtApp:
     def _ensure_info_win(self):
         if getattr(self, "_info_win", None) is not None:
             return
-        w = tk.Toplevel(self.root)
+        w = self._new_aux()
         w.overrideredirect(True)
         w.configure(bg="#161616")
         try:
@@ -8988,6 +15518,11 @@ class ArtApp:
             def _show(icon=None, item=None):
                 self.post(self.show_window)
 
+            def _show_click(icon=None, item=None):
+                # 左键点托盘图标：遵循“点击任务栏图标时弹出悬浮窗”设置
+                if bool(self.cfg.get("taskbar_click_popup", True)):
+                    self.post(lambda: self.taskbar_popup_show(soft=False))
+
             def _settings(icon=None, item=None):
                 self.post(self.open_settings_from_tray)
 
@@ -9007,7 +15542,8 @@ class ArtApp:
                 self.post(self.show_about)
 
             menu = pystray.Menu(
-                pystray.MenuItem(f"显示{APP_NAME}（左键点图标）", _show, default=True),
+                pystray.MenuItem(f"显示{APP_NAME}（左键点图标）", _show_click, default=True),
+                pystray.MenuItem("显示悬浮窗", _show),
                 pystray.MenuItem("打开设置…", _settings),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("消失到任务栏", _hide),
@@ -9039,6 +15575,110 @@ class ArtApp:
         # 低占用：pystray 在 Windows 上弹气泡通知会额外起消息循环空转，占 CPU；
         # 悬浮窗隐藏后托盘图标本身就常驻，不再弹系统气泡，避免后台高占用。
         return
+
+    def _mark_taskbar_ready(self):
+        self._taskbar_map_ready = True
+
+    def _on_root_map(self, event=None):
+        try:
+            if event is not None and event.widget is not self.root:
+                return
+            if not bool(getattr(self, "_taskbar_map_ready", False)):
+                return
+            self.root.after(30, lambda: self.taskbar_popup_show(soft=True))
+        except Exception:
+            pass
+
+    def _on_root_focus_in(self, event=None):
+        try:
+            if not bool(self.cfg.get("taskbar_click_popup", True)):
+                return
+            if self.hidden or getattr(self, "_settings", None) is not None:
+                return
+            now = time.time()
+            if now - float(getattr(self, "_taskbar_lift_at", 0.0)) < 0.35:
+                return
+            self._taskbar_lift_at = now
+            self.root.lift()
+        except Exception:
+            pass
+
+    def taskbar_popup_show(self, soft=True):
+        """点击任务栏/托盘图标：按设置把悬浮窗重新显示、恢复并带到前台；不重置当前内容。"""
+        if not bool(self.cfg.get("taskbar_click_popup", True)):
+            return False
+        try:
+            if bool(getattr(self, "hidden", False)):
+                self.show_window()
+                return True
+            st = str(self.root.state())
+            was_min = (st == "iconic")
+            if was_min:
+                self.root.deiconify()
+            self.root.lift()
+            if not bool(self.cfg.get("topmost", False)):
+                # 临时置顶再恢复：让 Windows 把悬浮窗带到最前，但不改变用户“始终置顶”的设置
+                try:
+                    self.root.attributes("-topmost", True)
+                    self.root.update_idletasks()
+                    self.root.attributes("-topmost", False)
+                except Exception:
+                    pass
+            self.apply_round_region()
+            try:
+                self._charm_sync_tab_only()
+                self._charm_place_tab(force=True)
+            except Exception:
+                pass
+            if was_min and self.current_base is not None:
+                self.render()
+            return True
+        except Exception:
+            return False
+
+    def reset_today_records(self):
+        """重置今日记录：清空当天抽签次数/记录、许愿次数/记录与已贴许愿符；不改设置。"""
+        try:
+            today = self._lot_today_str()
+        except Exception:
+            today = datetime.date.today().isoformat()
+        self.cfg["lot_daily_date"] = today
+        self.cfg["lot_daily_count"] = 0
+        self.cfg["lot_today_records"] = []
+        self.cfg["charm_daily_date"] = today
+        self.cfg["charm_wish_records"] = []
+        self.cfg["charm_attached"] = []
+        try:
+            for e in list(getattr(self, "_charm_attached", None) or []):
+                try:
+                    e["win"].destroy()
+                except Exception:
+                    pass
+            self._charm_attached = []
+        except Exception:
+            pass
+        try:
+            self._lot_current = None
+            self._lot_result_meta = None
+        except Exception:
+            pass
+        try:
+            self._charm_close_panel(commit=False)
+        except Exception:
+            pass
+        try:
+            self._lot_close_all(refresh=True, keep_today=False)
+        except Exception:
+            pass
+        try:
+            save_config(self.cfg)
+        except Exception:
+            pass
+        try:
+            self._charms_apply_enabled()
+        except Exception:
+            pass
+        return True
 
     def hide_window(self):
         """消失：窗口不再显示在桌面上，但程序继续在后台轮播，缩到任务栏右下角托盘图标里。"""
@@ -9100,6 +15740,17 @@ class ArtApp:
             "card_h": max(62, int(round(CHARM_CARD_H * s))),
             "slot_gap": max(4, int(round(CHARM_SLOT_GAP * s))),
             "stick_overlap": max(1, int(round(CHARM_STICK_OVERLAP * s))),
+            "lot_tab_w": max(24, int(round(LOT_TAB_W * s))),
+            "lot_tab_h": max(30, int(round(LOT_TAB_H * s))),
+            "lot_tab_gap_v": max(4, int(round(LOT_TAB_GAP_V * s))),
+            "lot_card_w": max(40, int(round(LOT_CARD_W * s))),
+            "lot_card_h": max(80, int(round(LOT_CARD_H * s))),
+            "lot_pad": max(4, int(round(LOT_CARD_PAD * s))),
+            "lot_img_w": max(48, int(round(LOT_CARD_W * s)) + 2 * max(4, int(round(LOT_CARD_PAD * s)))),
+            "lot_img_h": max(88, int(round(LOT_CARD_H * s)) + 2 * max(4, int(round(LOT_CARD_PAD * s)))),
+            "lot_today_w": max(24, int(round(LOT_TODAY_TAB_W * s))),
+            "lot_today_h": max(20, int(round(LOT_TODAY_TAB_H * s))),
+            "lot_today_gap_v": max(3, int(round(LOT_TODAY_GAP_V * s))),
         }
 
     def _charm_photo(self, text, w, h, rot=0.0, keyed=False, bright=False):
@@ -9178,9 +15829,10 @@ class ArtApp:
             self._charm_tab_size = None              # 当前左侧挂件像素尺寸，窗口缩放时随 _charm_metrics 更新
             self._charm_hover_grace_until = 0.0      # 从画框移到左侧挂件时留一点缓冲，不闪没
             self._charm_enabled = bool(self.cfg.get("charm_enabled", True))
+            self._lot_enabled = bool(self.cfg.get("lot_enabled", True))
             self._context_menu_open = False          # 右键菜单打开期间，许愿符与弹窗不置顶盖在菜单上
 
-            win = tk.Toplevel(self.root)
+            win = self._new_aux()
             win.overrideredirect(True)
             win.configure(bg=CHARM_KEY_BG)
             win.withdraw()   # 先藏起来，避免刚创建时在屏幕左上角闪一下
@@ -9197,6 +15849,7 @@ class ArtApp:
             lab.bind("<Button-1>", lambda e: self._charm_toggle_panel())
             self._charm_tab_win = win
             self._charm_tab_label = lab
+            self._lot_init()
             self._charm_place_tab(force=True)
             self._charms_apply_enabled()
         except Exception:
@@ -9233,75 +15886,122 @@ class ArtApp:
         except Exception:
             pass
         self._charm_hide_tip()
-        self._charm_hover_grace_until = time.time() + 0.35
+        self._charm_hover_grace_until = time.time() + 0.08
+        self._charm_schedule_hover_check(90)
 
     def _toggle_charm_tab_by_click(self):
-        """双击壁纸：隐藏 / 重新显示左侧许愿符挂件；已经贴在画框下方的符不受影响。"""
+        """双击壁纸：同时隐藏 / 重新显示左侧「许愿符」和「抽签」挂件；已贴在画框下方的符不受影响。"""
         try:
-            if not bool(getattr(self, "_charm_enabled", False)):
-                self.toast("左侧「许愿符」挂件已关闭，可在设置或右键菜单重新打开", 1900)
+            charm_on = bool(getattr(self, "_charm_enabled", False))
+            lot_on = bool(getattr(self, "_lot_enabled", False))
+            if not charm_on and not lot_on:
+                self.toast("左侧「许愿符」与「抽签」挂件都已关闭，可在设置或右键菜单重新打开", 2000)
                 return
+            names = "、".join(n for n, on in (("许愿符", charm_on), ("抽签", lot_on)) if on)
             hide = not bool(getattr(self, "_charm_tab_hidden", False))
             self._charm_tab_hidden = hide
             if hide:
                 self._charm_tab_visible = False
                 self._charm_tab_hover = False
+                self._lot_tab_hover = False
                 self._charm_hide_tip()
                 self._charm_close_panel()
+                self._lot_close_all()
                 self._charms_sync_visibility()
                 self._charm_sync_tab_only()
                 n_att = len(getattr(self, "_charm_attached", None) or [])
                 if n_att >= CHARM_MAX:
-                    self.toast("左侧许愿符已隐藏（已贴的 3 张符不受影响）", 1900)
+                    self.toast(f"左侧{names}已隐藏（已贴的 3 张符不受影响）", 1900)
                 else:
-                    self.toast("左侧许愿符已隐藏，双击图片可恢复", 1900)
+                    self.toast(f"左侧{names}已隐藏，双击图片可恢复", 1900)
             else:
                 self._charm_tab_visible = True
-                self._charm_tab_hover = True
+                self._charm_tab_hover = bool(charm_on)
+                self._lot_tab_hover = bool(lot_on)
                 self._charm_hover_grace_until = time.time() + 0.55
                 self._charms_sync_visibility()
                 self._charm_sync_tab_only()
                 self._charm_place_tab(force=True)
-                self.toast("左侧许愿符已显示", 1600)
+                self.toast(f"左侧{names}已显示", 1600)
         except Exception:
             pass
 
     def _charm_tab_show_now(self):
-        """鼠标移到画框上：立即把左侧许愿符挂件显示出来（已经显示时只续期，不重复刷新）。"""
+        """鼠标移到画框上：立即把左侧许愿符 / 抽签挂件显示出来（已经显示时只续期，不重复刷新）。"""
         try:
             if bool(getattr(self, "_charm_tab_hidden", False)):
                 return
-            if not bool(getattr(self, "_charm_enabled", False)):
+            if not (bool(getattr(self, "_charm_enabled", False)) or bool(getattr(self, "_lot_enabled", False))):
                 return
             if bool(getattr(self, "hidden", False)) or bool(getattr(self, "overlay_active", False)):
                 return
-            self._charm_hover_grace_until = time.time() + 0.45
+            self._charm_cancel_hover_hide()
+            self._charm_hover_grace_until = time.time() + 0.10
             if bool(getattr(self, "_charm_tab_visible", False)):
                 return
             self._charm_tab_visible = True
             self._charms_sync_visibility()
             self._charm_place_tab(force=True)
+            self._lot_tab_anim_kick()
         except Exception:
             pass
 
+    def _charm_cancel_hover_hide(self):
+        job = getattr(self, "_charm_hover_hide_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._charm_hover_hide_job = None
+
+    def _charm_sync_hover_visibility(self):
+        try:
+            self._charm_hover_update()
+            if not bool(getattr(self, "_charm_tab_visible", False)):
+                self._charms_sync_visibility()
+                self._charm_sync_tab_only()
+            else:
+                self._charm_place_tab()
+        except Exception:
+            pass
+
+    def _charm_schedule_hover_check(self, delay_ms=90):
+        """离开主窗/左侧页签后很快复核一次，让左侧图标随鼠标离开几乎实时消失。"""
+        self._charm_cancel_hover_hide()
+
+        def _run():
+            self._charm_hover_hide_job = None
+            self._charm_sync_hover_visibility()
+
+        try:
+            self._charm_hover_hide_job = self.root.after(max(1, int(delay_ms)), _run)
+        except Exception:
+            self._charm_hover_hide_job = None
+
     def _charm_hover_update(self):
-        """根据鼠标位置决定左侧许愿符挂件是否显示；已贴上的符不受这个开关影响。"""
+        """根据鼠标位置决定左侧许愿符 / 抽签挂件是否显示；已贴上的符不受这个开关影响。"""
         try:
             win = getattr(self, "_charm_tab_win", None)
-            if win is None:
+            lot_win = getattr(self, "_lot_tab_win", None)
+            if win is None and lot_win is None:
                 return
-            on = bool(getattr(self, "_charm_enabled", False))
+            charm_on = bool(getattr(self, "_charm_enabled", False))
+            lot_on = bool(getattr(self, "_lot_enabled", False))
+            on = charm_on or lot_on
             ctx = (on and not bool(getattr(self, "hidden", False))
                    and not bool(getattr(self, "overlay_active", False))
                    and not bool(getattr(self, "_context_menu_open", False)))
             if not ctx:
                 self._charm_tab_visible = False
                 self._charm_tab_hover = False
+                self._lot_tab_hover = False
                 return
             if bool(getattr(self, "_charm_tab_hidden", False)):
                 # 用户双击壁纸把左侧挂件收起来了：鼠标悬停不再自动弹出，直到再次双击显示
                 self._charm_tab_visible = False
                 self._charm_tab_hover = False
+                self._lot_tab_hover = False
                 return
             try:
                 px, py = self.root.winfo_pointerxy()
@@ -9317,20 +16017,25 @@ class ArtApp:
 
             wx, wy = self._real_win_pos()
             in_main = inside((wx, wy, int(self.win_w), int(self.win_h)))
-            in_bar = False
-            try:
-                bw = getattr(self, "bar_win", None)
-                if bw is not None and bool(getattr(self, "bar_visible", False)):
-                    in_bar = inside((bw.winfo_rootx(), bw.winfo_rooty(), bw.winfo_width(), bw.winfo_height()))
-            except Exception:
-                pass
             in_tab = False
-            try:
-                if win.state() != "withdrawn":
-                    m = self._charm_metrics()
-                    in_tab = inside((win.winfo_rootx(), win.winfo_rooty(), m["tab_w"], m["tab_h"]))
-            except Exception:
-                pass
+            in_bridge = False
+            for tw in (getattr(self, "_charm_tab_win", None),
+                       lot_win,
+                       getattr(self, "_lot_today_tab_win", None)):
+                try:
+                    if tw is not None and tw.state() != "withdrawn":
+                        tr = (tw.winfo_rootx(), tw.winfo_rooty(), tw.winfo_width(), tw.winfo_height())
+                        if inside(tr):
+                            in_tab = True
+                            break
+                        # 主窗与左侧页签之间的缝隙：从主窗中心横向移到页签时不能算离开，
+                        # 否则鼠标稍慢越过缝隙就会被 80ms 的隐藏计时收掉页签，表现为“放到抽签上没反应”。
+                        tx_, ty_, tw_, th_ = tr
+                        if (tw_ > 0 and th_ > 0 and tx_ <= px < int(wx) + 2
+                                and ty_ <= py < ty_ + th_):
+                            in_bridge = True
+                except Exception:
+                    pass
             panel = getattr(self, "_charm_panel", None)
             panel_open = panel is not None
             in_panel = False
@@ -9340,12 +16045,23 @@ class ArtApp:
                                        panel.winfo_width(), panel.winfo_height()))
                 except Exception:
                     pass
+            # 左侧弹出的面板/抽签页/解释窗/今日记录：只有鼠标真的在它们上面时才保持左侧页签显示；
+            # 不再因为窗口“常驻打开”就让页签一直挂着。
+            in_side_popup = False
+            for sw in (getattr(self, "_charm_panel", None), getattr(self, "_lot_stage_win", None),
+                       getattr(self, "_lot_explain_win", None), getattr(self, "_lot_today_win", None)):
+                try:
+                    if sw is None or not int(sw.winfo_exists()) or sw.state() == "withdrawn":
+                        continue
+                    if inside((sw.winfo_rootx(), sw.winfo_rooty(), sw.winfo_width(), sw.winfo_height())):
+                        in_side_popup = True
+                        break
+                except Exception:
+                    pass
             now = time.time()
-            if in_main or in_bar or in_tab or in_panel:
+            if in_main or in_tab or in_bridge or in_panel or in_side_popup:
                 self._charm_tab_visible = True
-                self._charm_hover_grace_until = now + 0.45
-            elif panel_open:
-                self._charm_tab_visible = True
+                self._charm_hover_grace_until = now + 0.10
             elif now < getattr(self, "_charm_hover_grace_until", 0.0):
                 pass
             else:
@@ -9355,10 +16071,12 @@ class ArtApp:
 
     def _charm_show_tip(self, text):
         try:
-            if not self._charm_enabled or self.hidden:
+            if not (getattr(self, "_charm_enabled", False) or getattr(self, "_lot_enabled", False)) or self.hidden:
                 return
             self._charm_hide_tip()
-            tip = tk.Toplevel(self.root)
+            tip = self._new_aux()
+            # 新建 Toplevel 在布局完成前会以系统默认白底闪现；先隐藏，定位后再显示
+            tip.withdraw()
             tip.overrideredirect(True)
             tip.configure(bg="#2b1c0b")
             try:
@@ -9381,6 +16099,13 @@ class ArtApp:
             ty = int(wy0 + (self.win_h - th0) // 2)
             tip.geometry(f"{tw0}x{th0}+{tx}+{ty}")
             self._aux_lift(tip)
+            tip.deiconify()
+            try:
+                tip.attributes("-topmost", self._aux_topmost())
+                if self._aux_topmost():
+                    tip.lift()
+            except Exception:
+                pass
             self._charm_tip = tip
         except Exception:
             pass
@@ -9396,43 +16121,114 @@ class ArtApp:
     def _charm_place_tab(self, force=False):
         try:
             win = getattr(self, "_charm_tab_win", None)
-            if win is None or not self._charm_enabled or self.hidden or getattr(self, "overlay_active", False):
+            lot_win = getattr(self, "_lot_tab_win", None)
+            today_win = getattr(self, "_lot_today_tab_win", None)
+            charm_on = bool(getattr(self, "_charm_enabled", False))
+            lot_on = bool(getattr(self, "_lot_enabled", False))
+            if (win is None and lot_win is None) or (not charm_on and not lot_on):
+                return
+            if self.hidden or getattr(self, "overlay_active", False):
                 return
             m = self._charm_metrics()
             tw, th, gap = m["tab_w"], m["tab_h"], m["tab_gap"]
-            # 窗口变大/缩小时，左侧许愿符挂件也跟着一起缩放
+            lw, lh, gapv = m["lot_tab_w"], m["lot_tab_h"], m["lot_tab_gap_v"]
+            tdw, tdh = m["lot_today_w"], m["lot_today_h"]
+            tgap = m["lot_today_gap_v"]
+            # 窗口变大/缩小时，左侧许愿符与抽签挂件一起等比缩放
             try:
-                if getattr(self, "_charm_tab_size", None) != (tw, th):
+                if getattr(self, "_charm_tab_size", None) != (tw, th) and win is not None and getattr(self, "_charm_tab_label", None) is not None:
                     self._charm_tab_size = (tw, th)
                     self._charm_tab_label.configure(image=self._charm_tab_photo(bool(self._charm_tab_hover)))
+            except Exception:
+                pass
+            try:
+                if getattr(self, "_lot_tab_size", None) != (lw, lh) and lot_win is not None and getattr(self, "_lot_tab_label", None) is not None:
+                    self._lot_tab_size = (lw, lh)
+                    self._lot_tab_label.configure(image=self._lot_tab_photo(bool(getattr(self, "_lot_tab_hover", False))))
+            except Exception:
+                pass
+            try:
+                if getattr(self, "_lot_today_size", None) != (tdw, tdh) and today_win is not None and getattr(self, "_lot_today_tab_label", None) is not None:
+                    self._lot_today_size = (tdw, tdh)
+                    self._lot_today_tab_label.configure(image=self._lot_today_tab_photo(bool(getattr(self, "_lot_today_hover", False))))
             except Exception:
                 pass
             wx, wy = self._real_win_pos()
             ww, wh = int(self.win_w), int(self.win_h)
             vx, vy, vw, vh = virtual_screen_rect(self.root)
+            maxw = max(tw, lw, tdw)
             # 贴在悬浮窗左侧外面，离边框留一点点距离；左边没空间时贴到窗口内侧左边
-            x = int(wx - tw - gap)
+            x = int(wx - maxw - gap)
             if x < vx + 2:
                 x = int(wx + gap)
-            # 垂直方向始终跟随窗口居中，窗口/图片比例变化时不会乱跳
-            y = int(wy + (wh - th) // 2)
-            y = max(wy + 4, min(wy + wh - th - 4, y))
-            x = max(vx + 2, min(vx + vw - tw - 2, x))
-            y = max(vy + 2, min(vy + vh - th - 2, y))
-            pos = (x, y)
-            try:
-                cur = (int(win.winfo_x()), int(win.winfo_y()))
-            except Exception:
-                cur = None
-            # 不只信缓存：Tk 在窗口刚缩放/移动时偶尔会丢掉第一次 geometry 请求，位置没真正变化就再设一次
-            if force or cur != pos:
-                self._charm_last_tab_pos = pos
-                place_toplevel_exact(win, tw, th, x, y)
-                self._aux_lift(win)
-                # 左键打开的许愿弹窗始终在左侧挂件之上，挂件不会压住弹窗
-                panel = getattr(self, "_charm_panel", None)
-                if panel is not None:
-                    self._aux_lift(panel)
+            x = max(vx + 2, min(vx + vw - maxw - 2, x))
+            x_charm = x + (maxw - tw) // 2
+            x_lot = x + (maxw - lw) // 2
+            x_today = x + (maxw - tdw) // 2
+            # 左侧整列（抽签 / 许愿符 / 今日事）作为一个整体，在悬浮窗左侧垂直居中
+            # V2.3：每天先抽签、再许愿，所以「抽签」放最上面，「许愿符」在它下面，「今日事」仍在最下方
+            charm_show = bool(charm_on and win is not None)
+            lot_show = bool(lot_on and lot_win is not None)
+            today_show = bool(lot_show and today_win is not None)
+            group_h = 0
+            if lot_show:
+                group_h += lh
+                if charm_show:
+                    group_h += gapv + th
+                elif today_show:
+                    group_h += tgap + tdh
+            elif charm_show:
+                group_h += th
+            if lot_show and charm_show and today_show:
+                group_h += tgap + tdh
+            elif today_show and not lot_show:
+                group_h += tgap + tdh
+            gy = int(wy + (wh - group_h) // 2)
+            if wh >= group_h + 8:
+                gy = max(wy + 4, min(wy + wh - group_h - 4, gy))
+            gy = max(vy + 2, min(gy, vy + vh - max(20, group_h) - 2))
+            cur_y = gy
+            if lot_show:
+                ly = int(cur_y)
+                cur_y += lh + (gapv if charm_show else (tgap if today_show else 0))
+                lpos = (x_lot, ly)
+                try:
+                    cur_l = (int(lot_win.winfo_x()), int(lot_win.winfo_y()))
+                except Exception:
+                    cur_l = None
+                if force or cur_l != lpos:
+                    self._lot_last_tab_pos = lpos
+                    place_toplevel_exact(lot_win, lw, lh, x_lot, ly)
+                    self._aux_lift(lot_win)
+            if charm_show:
+                y = int(cur_y)
+                cur_y += th + (tgap if today_show else 0)
+                pos = (x_charm, y)
+                try:
+                    cur = (int(win.winfo_x()), int(win.winfo_y()))
+                except Exception:
+                    cur = None
+                # 不只信缓存：Tk 在窗口刚缩放/移动时偶尔会丢掉第一次 geometry 请求，位置没真正变化就再设一次
+                if force or cur != pos:
+                    self._charm_last_tab_pos = pos
+                    place_toplevel_exact(win, tw, th, x_charm, y)
+                    self._aux_lift(win)
+            if today_show:
+                ty = int(cur_y)
+                ty = max(vy + 2, min(vy + vh - tdh - 2, ty))
+                tpos = (x_today, ty)
+                try:
+                    cur_t = (int(today_win.winfo_x()), int(today_win.winfo_y()))
+                except Exception:
+                    cur_t = None
+                if force or cur_t != tpos:
+                    self._lot_today_last_tab_pos = tpos
+                    place_toplevel_exact(today_win, tdw, tdh, x_today, ty)
+                    self._aux_lift(today_win)
+            # 左键打开的许愿弹窗始终在左侧挂件之上，挂件不会压住弹窗
+            panel = getattr(self, "_charm_panel", None)
+            if panel is not None:
+                self._aux_lift(panel)
         except Exception:
             pass
 
@@ -9467,6 +16263,7 @@ class ArtApp:
         except Exception:
             pass
         self._charm_panel = None
+        self._charm_status_lbl = None
         self._charm_candidates = []
         try:
             for text in picked:
@@ -9515,7 +16312,7 @@ class ArtApp:
                         inside_tab = tx <= px <= tx + tw.winfo_width() and ty <= py <= ty + tw.winfo_height()
                 except Exception:
                     inside_tab = False
-                if not inside_panel and not inside_tab:
+                if not inside_panel and not inside_tab and not self._point_in_float_ui(px, py):
                     self._charm_close_panel(commit=True)
                     return
         except Exception:
@@ -9527,26 +16324,2076 @@ class ArtApp:
             pass
 
     def _charm_sync_tab_only(self):
-        """只同步左侧许愿符挂件的显示/隐藏（不改动已贴上的符，避免和弹窗关闭互相递归）。"""
+        """只同步左侧许愿符 / 抽签挂件的显示/隐藏（不改动已贴上的符，避免和弹窗关闭互相递归）。"""
         try:
+            common = (bool(getattr(self, "_charm_tab_visible", False))
+                      and not bool(getattr(self, "_charm_tab_hidden", False))
+                      and not bool(getattr(self, "hidden", False))
+                      and not bool(getattr(self, "overlay_active", False)))
+            # 许愿符
             win = getattr(self, "_charm_tab_win", None)
-            if win is None:
-                return
-            show = (bool(self._charm_tab_visible)
-                    and not bool(getattr(self, "_charm_tab_hidden", False))
-                    and bool(getattr(self, "_charm_enabled", False))
-                    and not bool(getattr(self, "hidden", False))
-                    and not bool(getattr(self, "overlay_active", False)))
-            st = win.state()
-            if show and st == "withdrawn":
-                win.deiconify()
-                self._charm_place_tab(force=True)
-            elif not show and st != "withdrawn":
-                win.withdraw()
-                self._charm_tab_hover = False
-                self._charm_hide_tip()
+            if win is not None:
+                show = common and bool(getattr(self, "_charm_enabled", False))
+                st = win.state()
+                if show and st == "withdrawn":
+                    win.deiconify()
+                    self._charm_place_tab(force=True)
+                elif not show and st != "withdrawn":
+                    win.withdraw()
+                    self._charm_tab_hover = False
+                    self._charm_hide_tip()
+            # 抽签
+            lot_win = getattr(self, "_lot_tab_win", None)
+            if lot_win is not None:
+                show_l = common and bool(getattr(self, "_lot_enabled", False))
+                st_l = lot_win.state()
+                if show_l and st_l == "withdrawn":
+                    lot_win.deiconify()
+                    self._charm_place_tab(force=True)
+                elif not show_l and st_l != "withdrawn":
+                    lot_win.withdraw()
+                    self._lot_tab_hover = False
+            # 抽签下方「今日事」页签
+            today_win = getattr(self, "_lot_today_tab_win", None)
+            if today_win is not None:
+                show_t = common and bool(getattr(self, "_lot_enabled", False))
+                st_t = today_win.state()
+                if show_t and st_t == "withdrawn":
+                    today_win.deiconify()
+                    self._charm_place_tab(force=True)
+                elif not show_t and st_t != "withdrawn":
+                    today_win.withdraw()
+                    self._lot_today_hover = False
         except Exception:
             pass
+
+# ---------- 左侧「抽签」挂件（V2.0：多签谱 / 每日次数 / 今日首签 / 今日事）
+    def _lot_init(self):
+        """初始化左侧「抽签」徽章、其下「今日事」页签与所有抽签状态。"""
+        try:
+            self._lot_photos = getattr(self, "_lot_photos", {})
+            self._lot_tab_hover = False
+            self._lot_tab_size = None
+            self._lot_tab_phase = 0
+            self._lot_tab_anim_job = None
+            self._lot_last_tab_pos = None
+            self._lot_today_hover = False
+            self._lot_today_size = None
+            self._lot_today_last_tab_pos = None
+            self._lot_stage_win = None
+            self._lot_stage_label = None
+            self._lot_stage_user_pos = None
+            self._lot_explain_user_pos = None
+            self._lot_stage_photo = None
+            self._lot_stage_size = None
+            self._lot_stage_mode = None
+            self._lot_stage_rects = []
+            self._lot_anim_token = 0
+            self._lot_anim_job = None
+            self._lot_anim_busy = False
+            self._lot_flip_token = 0
+            self._lot_flip_job = None
+            self._lot_jiao_token = 0
+            self._lot_jiao_job = None
+            self._lot_jiao_stage_geom = None
+            self._lot_jiao_tries = 0
+            self._lot_jiao_rolling = False
+            self._lot_jiao_state = None
+            self._lot_draw_geom = None
+            self._lot_draw_active = -1
+            self._lot_draw_locked = False
+            self._lot_three_geom = None
+            self._lot_three_hover = -1
+            self._lot_candidates = []
+            self._lot_selected = None
+            self._lot_picking = False
+            self._lot_picked = False
+            self._lot_current = None
+            self._lot_recorded = False
+            self._lot_result_meta = None
+            self._lot_result_ready = False
+            self._lot_stage_style = None
+            self._lot_draw_cat = None
+            self._lot_explain_win = None
+            self._lot_today_win = None
+            self._lot_watch_active = False
+            self._lot_watch_prev = None
+            self._lot_shake_t0 = 0.0
+            self._lot_enabled = bool(self.cfg.get("lot_enabled", True))
+            self._lot_style_cur = normalize_lot_style(self.cfg.get("lot_style"))
+            self._lot_decks_cur = tuple(normalize_lot_decks(self.cfg.get("lot_decks")))
+
+            win = self._new_aux()
+            win.overrideredirect(True)
+            win.configure(bg=CHARM_KEY_BG)
+            win.withdraw()
+            try:
+                win.attributes("-topmost", self._aux_topmost())
+                win.attributes("-transparentcolor", CHARM_KEY_BG)
+            except Exception:
+                pass
+            lab = tk.Label(win, image=self._lot_tab_photo(False), bg=CHARM_KEY_BG, bd=0, cursor="hand2")
+            lab.pack()
+            lab.bind("<Enter>", lambda e: self._lot_tab_enter())
+            lab.bind("<Leave>", lambda e: self._lot_tab_leave())
+            lab.bind("<Button-1>", lambda e: self._lot_click_tab())
+            self._lot_tab_win = win
+            self._lot_tab_label = lab
+
+            # 「今日事」页签：与抽签徽章同宽，紧贴在它下方
+            win2 = self._new_aux()
+            win2.overrideredirect(True)
+            win2.configure(bg=CHARM_KEY_BG)
+            win2.withdraw()
+            try:
+                win2.attributes("-topmost", self._aux_topmost())
+                win2.attributes("-transparentcolor", CHARM_KEY_BG)
+            except Exception:
+                pass
+            lab2 = tk.Label(win2, image=self._lot_today_tab_photo(False), bg=CHARM_KEY_BG, bd=0, cursor="hand2")
+            lab2.pack()
+            lab2.bind("<Enter>", lambda e: self._lot_today_tab_enter())
+            lab2.bind("<Leave>", lambda e: self._lot_today_tab_leave())
+            lab2.bind("<Button-1>", lambda e: self._lot_today_click())
+            self._lot_today_tab_win = win2
+            self._lot_today_tab_label = lab2
+        except Exception:
+            pass
+
+    def _lot_keyed_photo(self, key, pil_img, cache=None):
+        """把 RGBA 图压到颜色键上做成 PhotoImage；cache 传入则缓存，否则只返回不缓存。"""
+        ph = None
+        if cache is not None:
+            ph = cache.get(key)
+        if ph is None:
+            bg = Image.new("RGB", pil_img.size, (1, 2, 3))
+            bg.paste(pil_img, (0, 0), pil_img)
+            ph = ImageTk.PhotoImage(bg)
+            if cache is not None:
+                cache[key] = ph
+        return ph
+
+    def _lot_frame_photo(self, pil_img, cache_key=None):
+        """RGBA 图压到颜色键并转成 PhotoImage；cache_key 给定时缓存。"""
+        return self._lot_keyed_photo(cache_key, pil_img, self._lot_photos if cache_key is not None else None)
+
+    def _lot_tab_photo(self, bright=False, phase=None):
+        m = self._charm_metrics()
+        tw, th = m["lot_tab_w"], m["lot_tab_h"]
+        if phase is None:
+            phase = int(getattr(self, "_lot_tab_phase", 0)) / 12.0
+        phn = int(round(float(phase) * 12.0)) % 12
+        key = ("lot_tab_v22", tw, th, bool(bright), phn)
+        cache = getattr(self, "_lot_photos", None)
+        if cache is None:
+            cache = {}
+            self._lot_photos = cache
+        ph = cache.get(key)
+        if ph is None:
+            im = render_lot_tab(tw, th, bright=bright, phase=phn / 12.0)
+            bg = Image.new("RGB", im.size, (1, 2, 3))
+            bg.paste(im, (0, 0), im)
+            ph = ImageTk.PhotoImage(bg)
+            cache[key] = ph
+        return ph
+
+    def _lot_today_tab_photo(self, bright=False):
+        m = self._charm_metrics()
+        tw, th = m["lot_today_w"], m["lot_today_h"]
+        key = ("lot_today_tab_v20", tw, th, bool(bright))
+        cache = getattr(self, "_lot_photos", None)
+        if cache is None:
+            cache = {}
+            self._lot_photos = cache
+        ph = cache.get(key)
+        if ph is None:
+            im = render_lot_today_tab(tw, th, bright=bright)
+            bg = Image.new("RGB", im.size, (1, 2, 3))
+            bg.paste(im, (0, 0), im)
+            ph = ImageTk.PhotoImage(bg)
+            cache[key] = ph
+        return ph
+
+    # ---------- 每日次数 / 签谱 ----------
+    def _lot_date_compact(self, date_str=None):
+        try:
+            d = datetime.date.fromisoformat(str(date_str)) if date_str else datetime.date.today()
+        except Exception:
+            d = datetime.date.today()
+        return "%04d.%02d.%02d" % (d.year, d.month, d.day)
+
+    def _lot_date_text(self, date_str=None, with_week=True):
+        try:
+            d = datetime.date.fromisoformat(str(date_str)) if date_str else datetime.date.today()
+        except Exception:
+            d = datetime.date.today()
+        txt = "%d年%d月%d日" % (d.year, d.month, d.day)
+        if with_week:
+            txt += " · " + LOT_WEEKDAY_NAMES[int(d.weekday()) % 7]
+        return txt
+
+    def _lot_today_str(self):
+        return time.strftime("%Y-%m-%d")
+
+    def _lot_daily_sync(self):
+        """同步今日日期与次数；跨天自动清零（写回配置）。返回 (today, count, limit, records)。"""
+        today = self._lot_today_str()
+        changed = False
+        try:
+            if str(self.cfg.get("lot_daily_date") or "") != today:
+                self.cfg["lot_daily_date"] = today
+                self.cfg["lot_daily_count"] = 0
+                self.cfg["lot_today_records"] = []
+                changed = True
+            limit = int(self.cfg.get("lot_daily_limit", 3) or 3)
+        except Exception:
+            limit = 3
+        limit = max(1, min(10, limit))
+        try:
+            if int(self.cfg.get("lot_daily_limit", limit) or limit) != limit:
+                self.cfg["lot_daily_limit"] = limit
+                changed = True
+        except Exception:
+            pass
+        recs = self.cfg.get("lot_today_records") or []
+        if not isinstance(recs, list):
+            recs = []
+        # 只保留今天的记录（防止旧版本或异常数据混入）
+        clean = []
+        for r in recs:
+            try:
+                if isinstance(r, dict) and str(r.get("date") or "") == today:
+                    clean.append(r)
+            except Exception:
+                pass
+        if len(clean) != len(recs):
+            recs = clean
+            self.cfg["lot_today_records"] = recs
+            changed = True
+        try:
+            count = int(self.cfg.get("lot_daily_count", 0) or 0)
+        except Exception:
+            count = 0
+        count = max(0, count)
+        if len(recs) > count:
+            count = len(recs)
+            self.cfg["lot_daily_count"] = count
+            changed = True
+        elif count > len(recs) and recs:
+            # 次数和记录不一致时以记录为准
+            count = len(recs)
+            self.cfg["lot_daily_count"] = count
+            changed = True
+        if count > limit and len(recs) == 0:
+            count = limit
+            self.cfg["lot_daily_count"] = count
+            changed = True
+        if changed:
+            try:
+                save_config(self.cfg)
+            except Exception:
+                pass
+        return today, count, limit, recs
+
+    def _lot_selected_decks(self):
+        return normalize_lot_decks(self.cfg.get("lot_decks"))
+
+    def _lot_deck_seal_for_draw(self):
+        ids = self._lot_selected_decks()
+        if len(ids) == 1:
+            return str(LOT_DECK_META.get(ids[0], {}).get("seal") or "道")
+        return "签"
+
+    def _lot_style_label(self, style=None):
+        style = normalize_lot_style(style if style is not None else self.cfg.get("lot_style"))
+        for k, n, _d in LOT_STYLE_OPTIONS:
+            if k == style:
+                return n
+        return "三签择一"
+
+    def _lot_pick_pool(self):
+        """按设置里勾选的全部签谱组成候选池（每部等概率先选签谱，再在签谱内随机）。"""
+        decks = self._lot_selected_decks()
+        pool = []
+        for did in decks:
+            try:
+                pool.extend(dict(s) for s in get_lot_deck_signs(did))
+            except Exception:
+                pass
+        if not pool:
+            pool = [dict(s, deck_id="daomen", deck_name="道门灵签", seal="道") for s in LOT_SIGN_POOL]
+        return pool
+
+    def _lot_draw_random_signs(self, n):
+        """从已勾选签谱中等概率抽 n 支互不重复的签。"""
+        decks = self._lot_selected_decks()
+        picked = []
+        tries = 0
+        while len(picked) < n and tries < 60:
+            tries += 1
+            did = random.choice(decks)
+            signs = get_lot_deck_signs(did)
+            if not signs:
+                continue
+            sg = dict(random.choice(signs))
+            key = (sg.get("deck_id"), sg.get("no"))
+            if any((p.get("deck_id"), p.get("no")) == key for p in picked):
+                continue
+            picked.append(sg)
+        if len(picked) < n:
+            pool = self._lot_pick_pool()
+            random.shuffle(pool)
+            for sg in pool:
+                if len(picked) >= n:
+                    break
+                key = (sg.get("deck_id"), sg.get("no"))
+                if any((p.get("deck_id"), p.get("no")) == key for p in picked):
+                    continue
+                picked.append(dict(sg))
+        return picked[:n]
+
+    def _lot_record_sign(self, sign, nth, today):
+        """把抽到的签记入今日记录并保存。返回记录 dict。"""
+        cat = str(getattr(self, "_lot_draw_cat", None) or "chance")
+        style = normalize_lot_style(getattr(self, "_lot_stage_style", None) or self.cfg.get("lot_style"))
+        rec = {
+            "date": today,
+            "time": time.strftime("%H:%M"),
+            "nth": int(nth),
+            "cat": cat,
+            "cat_name": LOT_CAT_NAMES.get(cat, "综合"),
+            "style": style,
+            "style_name": self._lot_style_label(style),
+            "deck_id": str(sign.get("deck_id") or "daomen"),
+            "deck_name": str(sign.get("deck_name") or "道门灵签"),
+            "seal": str(sign.get("seal") or "道"),
+            "no": int(sign.get("no") or 0),
+            "name": str(sign.get("name") or ""),
+            "rank": str(sign.get("rank") or "吉签"),
+            "verse": [str(x) for x in (sign.get("verse") or [])],
+            "explain": str(sign.get("explain") or ""),
+            "guide": str(sign.get("guide") or ""),
+            "duanyu": [[str(a), str(b)] for a, b in (sign.get("duanyu") or [])][:8],
+        }
+        try:
+            recs = list(self.cfg.get("lot_today_records") or [])
+        except Exception:
+            recs = []
+        recs = [r for r in recs if isinstance(r, dict) and r.get("date") == today]
+        recs.append(rec)
+        recs = recs[-10:]
+        self.cfg["lot_today_records"] = recs
+        self.cfg["lot_daily_count"] = int(nth)
+        self.cfg["lot_daily_date"] = today
+        try:
+            save_config(self.cfg)
+        except Exception:
+            pass
+        return rec
+
+    # ---------- 左侧页签悬停 ----------
+    def _lot_tab_anim_kick(self):
+        try:
+            if getattr(self, "_lot_tab_anim_job", None):
+                return
+            self._lot_tab_anim_job = self.root.after(150, self._lot_tab_anim_tick)
+        except Exception:
+            self._lot_tab_anim_job = None
+
+    def _lot_tab_anim_tick(self):
+        self._lot_tab_anim_job = None
+        try:
+            visible = (bool(getattr(self, "_charm_tab_visible", False))
+                       and not bool(getattr(self, "_charm_tab_hidden", False)))
+            win = getattr(self, "_lot_tab_win", None)
+            if not (visible and bool(getattr(self, "_lot_enabled", False)) and win is not None
+                    and win.winfo_exists() and win.winfo_ismapped()):
+                return
+            self._lot_tab_phase = (int(getattr(self, "_lot_tab_phase", 0)) + 1) % 12
+            lab = getattr(self, "_lot_tab_label", None)
+            if lab is not None:
+                lab.configure(image=self._lot_tab_photo(bool(getattr(self, "_lot_tab_hover", False))))
+        except Exception:
+            pass
+        try:
+            self._lot_tab_anim_job = self.root.after(150, self._lot_tab_anim_tick)
+        except Exception:
+            self._lot_tab_anim_job = None
+
+    def _lot_tab_enter(self):
+        if bool(getattr(self, "_charm_tab_hidden", False)):
+            return
+        if not bool(getattr(self, "_lot_enabled", False)):
+            return
+        self._lot_tab_hover = True
+        self._charm_tab_show_now()
+        self._lot_tab_anim_kick()
+        try:
+            if getattr(self, "_lot_tab_label", None) is not None:
+                self._lot_tab_label.configure(image=self._lot_tab_photo(True))
+        except Exception:
+            pass
+        try:
+            today, count, limit, _recs = self._lot_daily_sync()
+            style_name = self._lot_style_label(self.cfg.get("lot_style"))
+            deck_name = lot_deck_summary(self._lot_selected_decks())
+            if count >= limit:
+                tip = "抽签 · 今日 %d/%d 次已抽完 · 明天再来" % (count, limit)
+            else:
+                tip = "抽签 · %s · %s · 今日 %d/%d 次" % (style_name, deck_name, count, limit)
+            self._charm_show_tip(tip)
+        except Exception:
+            self._charm_show_tip("抽签 · 心有所问，点我抽一支")
+        self._charm_place_tab(force=True)
+
+    def _lot_tab_leave(self):
+        self._lot_tab_hover = False
+        try:
+            if getattr(self, "_lot_tab_label", None) is not None:
+                self._lot_tab_label.configure(image=self._lot_tab_photo(False))
+        except Exception:
+            pass
+        self._charm_hide_tip()
+        self._charm_hover_grace_until = time.time() + 0.08
+        self._charm_schedule_hover_check(90)
+
+    def _lot_today_tab_enter(self):
+        if bool(getattr(self, "_charm_tab_hidden", False)):
+            return
+        if not bool(getattr(self, "_lot_enabled", False)):
+            return
+        self._lot_today_hover = True
+        self._charm_tab_show_now()
+        try:
+            if getattr(self, "_lot_today_tab_label", None) is not None:
+                self._lot_today_tab_label.configure(image=self._lot_today_tab_photo(True))
+        except Exception:
+            pass
+        try:
+            today, count, limit, recs = self._lot_daily_sync()
+            self._charm_show_tip("今日事 · 今日已抽 %d/%d 次 · 共 %d 条记录" % (min(count, limit), limit, len(recs)))
+        except Exception:
+            self._charm_show_tip("今日事 · 今天的抽签记录与签解")
+        self._charm_place_tab(force=True)
+
+    def _lot_today_tab_leave(self):
+        self._lot_today_hover = False
+        try:
+            if getattr(self, "_lot_today_tab_label", None) is not None:
+                self._lot_today_tab_label.configure(image=self._lot_today_tab_photo(False))
+        except Exception:
+            pass
+        self._charm_hide_tip()
+        self._charm_hover_grace_until = time.time() + 0.08
+        self._charm_schedule_hover_check(90)
+
+    def _lot_today_click(self):
+        if bool(getattr(self, "_charm_tab_hidden", False)):
+            return
+        if not bool(getattr(self, "_lot_enabled", False)):
+            return
+        if bool(getattr(self, "hidden", False)) or bool(getattr(self, "overlay_active", False)):
+            return
+        if bool(getattr(self, "_context_menu_open", False)):
+            return
+        self._charm_tab_visible = True
+        self._charm_hover_grace_until = time.time() + 0.45
+        self._charm_hide_tip()
+        today_win = getattr(self, "_lot_today_win", None)
+        if today_win is not None:
+            # 「今日事」窗口不随再次点击页签关闭，只有窗内 ✕ / 关闭按钮才会关闭
+            self._aux_lift(today_win)
+            return
+        # 左侧三个页签互斥：打开「今日事」前先收起许愿符弹窗和抽签舞台/解释
+        try:
+            self._charm_close_panel(commit=False)
+        except Exception:
+            pass
+        self._lot_close_all()
+        self._lot_today_open(replace=True)
+
+    def _lot_center_pos(self, w, h):
+        try:
+            wx, wy = self._real_win_pos()
+            ww, wh = int(self.win_w), int(self.win_h)
+        except Exception:
+            wx = wy = 0
+            ww = wh = 0
+        vx, vy, vw, vh = virtual_screen_rect(self.root)
+        x = int(wx + (ww - w) // 2)
+        y = int(wy + (wh - h) // 2)
+        x = max(vx + 4, min(vx + vw - w - 4, x))
+        y = max(vy + 4, min(vy + vh - h - 4, y))
+        return x, y
+
+    def _lot_side_pos(self, w, h):
+        """抽签/解释弹窗默认贴在悬浮窗左侧（与许愿符同一侧），并给左侧挂件让出位置。"""
+        try:
+            wx, wy = self._real_win_pos()
+            ww, wh = int(self.win_w), int(self.win_h)
+        except Exception:
+            wx = wy = ww = wh = 0
+        vx, vy, vw, vh = virtual_screen_rect(self.root)
+        try:
+            m = self._charm_metrics()
+            bw = max(m.get("tab_w", 52), m.get("lot_tab_w", 66), m.get("lot_today_w", 46))
+            gap_right = int(bw + m.get("tab_gap", 10) + 8)
+        except Exception:
+            gap_right = 78
+        x = int(wx - gap_right - w)
+        if x < vx + 4:
+            x = vx + 4
+        x = max(vx + 4, min(vx + vw - w - 4, x))
+        y = int(wy + (wh - h) // 2)
+        y = max(vy + 4, min(vy + vh - h - 4, y))
+        return x, y
+
+    def _lot_sfx(self, name):
+        """抽签流程音效：摇签、抽中、翻面展示。失败不影响动画。"""
+        try:
+            p = asset_file(str(name))
+            if p and os.path.isfile(p):
+                self._play_sfx(p)
+        except Exception:
+            pass
+
+    def _native_window_drag(self, win):
+        """保留接口但不再使用原生标题栏模态拖动（会阻塞消息循环，导致鼠标卡住甚至崩溃）；统一走手动定位。"""
+        return False
+
+    def _bind_drag(self, win, widget, on_click=None):
+        """给无边框弹窗绑定拖动：按住移动就拖窗，几乎没移动才当作点击。"""
+        st = {"active": False, "moved": False, "px": 0, "py": 0, "wx": 0, "wy": 0}
+
+        def _press(e):
+            st["active"] = True
+            st["moved"] = False
+            st["px"], st["py"] = int(getattr(e, "x_root", 0)), int(getattr(e, "y_root", 0))
+            try:
+                st["wx"], st["wy"] = int(win.winfo_rootx()), int(win.winfo_rooty())
+            except Exception:
+                st["wx"], st["wy"] = 0, 0
+
+        def _motion(e):
+            if not st["active"]:
+                return
+            dx = int(getattr(e, "x_root", 0)) - st["px"]
+            dy = int(getattr(e, "y_root", 0)) - st["py"]
+            if not st["moved"] and abs(dx) + abs(dy) < 5:
+                return
+            st["moved"] = True
+            # 移动过程中保持 active，持续按“按下点→当前点”的总位移挪窗；
+            # 只用 Tk 的 B1-Motion 事件手动定位，不调用会阻塞消息循环的原生拖动。
+            try:
+                vx, vy, vw, vh = virtual_screen_rect(self.root)
+                ww, wh = int(win.winfo_width()), int(win.winfo_height())
+                nx = max(vx - ww + 60, min(vx + vw - 60, st["wx"] + dx))
+                ny = max(vy, min(vy + vh - 40, st["wy"] + dy))
+                place_toplevel_exact(win, ww, wh, nx, ny)
+            except Exception:
+                pass
+
+        def _release(e):
+            if not st["active"]:
+                st["moved"] = False
+                return
+            st["active"] = False
+            if not st["moved"] and on_click is not None:
+                try:
+                    on_click(e)
+                except Exception:
+                    pass
+            st["moved"] = False
+
+        try:
+            widget.bind("<ButtonPress-1>", _press, add="+")
+            widget.bind("<B1-Motion>", _motion, add="+")
+            widget.bind("<ButtonRelease-1>", _release, add="+")
+        except Exception:
+            pass
+
+    def _bind_drag_tree(self, win, root_widget, skip=("Text", "Scrollbar", "Button", "Canvas")):
+        """把弹窗内所有非交互控件都变成可拖动区域，避免只有标题一小条能拖。"""
+        try:
+            cls = root_widget.winfo_class()
+        except Exception:
+            cls = ""
+        if cls not in skip:
+            self._bind_drag(win, root_widget)
+        try:
+            for ch in root_widget.winfo_children():
+                self._bind_drag_tree(win, ch, skip=skip)
+        except Exception:
+            pass
+
+    def _point_in_float_ui(self, px, py):
+        """点击位置是否落在悬浮主窗或左侧挂件页签上（这些区域不算“点外面”）。"""
+        try:
+            wx, wy = self._real_win_pos()
+            if wx - 2 <= px <= wx + int(self.win_w) + 2 and wy - 2 <= py <= wy + int(self.win_h) + 2:
+                return True
+        except Exception:
+            pass
+        for attr in ("_charm_tab_win", "_lot_tab_win", "_lot_today_tab_win"):
+            try:
+                w = getattr(self, attr, None)
+                if w is not None and w.winfo_exists() and w.state() != "withdrawn":
+                    x, y = w.winfo_rootx(), w.winfo_rooty()
+                    if x - 2 <= px <= x + w.winfo_width() + 2 and y - 2 <= py <= y + w.winfo_height() + 2:
+                        return True
+            except Exception:
+                pass
+        return False
+
+    # ---------- 抽签入口 ----------
+    def _lot_click_tab(self):
+        if bool(getattr(self, "_charm_tab_hidden", False)):
+            return
+        if not bool(getattr(self, "_lot_enabled", False)):
+            return
+        if bool(getattr(self, "hidden", False)) or bool(getattr(self, "overlay_active", False)):
+            return
+        if bool(getattr(self, "_context_menu_open", False)):
+            return
+        self._charm_tab_visible = True
+        self._charm_hover_grace_until = time.time() + 0.45
+        self._charm_hide_tip()
+        # 左侧三个页签互斥：点「抽签」时先把许愿符弹窗（未选的符）与其它抽签弹窗一并收掉
+        try:
+            self._charm_close_panel(commit=False)
+        except Exception:
+            pass
+        self._lot_close_all()
+        self._lot_open_switch()
+
+    def _lot_open_switch(self):
+        """点徽章后的入口：检查今日次数；未超限先选所问类型。不做额外设置或确认弹窗。"""
+        try:
+            if not bool(getattr(self, "_lot_enabled", False)):
+                return
+            if bool(getattr(self, "hidden", False)) or bool(getattr(self, "overlay_active", False)):
+                return
+            today, count, limit, _recs = self._lot_daily_sync()
+            if count >= limit:
+                self._lot_show_limit(count, limit, today)
+            else:
+                self._lot_show_category(today, count, limit)
+        except Exception:
+            pass
+
+    def _lot_stage_scale(self, base, lo, hi):
+        try:
+            s = float(self._charm_metrics().get("scale", 1.0))
+        except Exception:
+            s = 1.0
+        f = base * s
+        return max(lo, min(hi, f))
+
+    def _lot_show_category(self, today, count, limit):
+        sf = self._lot_stage_scale(0.95, 0.94, 1.20)
+        w = max(340, int(round(448 * sf)))
+        h = max(210, int(round(276 * sf)))
+        deck_label = lot_deck_summary(self._lot_selected_decks())
+        style_label = self._lot_style_label(self.cfg.get("lot_style"))
+        first_today = (count <= 0)
+        im, rects = render_lot_category_stage(
+            w, h, first_today=first_today, count=count, limit=limit,
+            deck_label=deck_label, style_label=style_label, date_text=self._lot_date_compact(today))
+        self._lot_stage_open(w, h, "category", im, rects, cursor="hand2")
+        self._lot_stage_style = normalize_lot_style(self.cfg.get("lot_style"))
+
+    def _lot_show_limit(self, count, limit, today):
+        sf = self._lot_stage_scale(0.95, 0.90, 1.15)
+        w = max(300, int(round(380 * sf)))
+        h = max(140, int(round(160 * sf)))
+        im, rects = render_lot_limit_card(w, h, min(count, limit), limit, date_text=self._lot_date_compact(today))
+        self._lot_stage_open(w, h, "limit", im, rects, cursor="hand2")
+
+    # ---------- 统一透明舞台窗口 ----------
+    def _lot_stage_open(self, w, h, mode, img, rects=None, cursor="hand2"):
+        """创建/复用唯一透明舞台窗口，放一张整图（签筒/签背/签面/面板都在这张图里）。"""
+        w, h = max(60, int(w)), max(60, int(h))
+        stage = getattr(self, "_lot_stage_win", None)
+        try:
+            if stage is not None and not stage.winfo_exists():
+                stage = None
+        except Exception:
+            stage = None
+        if stage is not None:
+            try:
+                stage.withdraw()
+            except Exception:
+                pass
+        if stage is None:
+            stage = self._new_aux()
+            stage.overrideredirect(True)
+            stage.configure(bg=CHARM_KEY_BG)
+            stage.withdraw()
+            try:
+                stage.attributes("-topmost", self._aux_topmost())
+                stage.attributes("-transparentcolor", CHARM_KEY_BG)
+            except Exception:
+                pass
+            lab = tk.Label(stage, bg=CHARM_KEY_BG, bd=0, highlightthickness=0)
+            lab.place(x=0, y=0)
+            lab.bind("<ButtonPress-1>", self._lot_stage_press)
+            lab.bind("<B1-Motion>", self._lot_stage_drag_move)
+            lab.bind("<ButtonRelease-1>", self._lot_stage_release)
+            lab.bind("<Motion>", self._lot_stage_motion)
+            lab.bind("<Leave>", self._lot_stage_leave)
+            self._lot_stage_win = stage
+            self._lot_stage_label = lab
+        lab = self._lot_stage_label
+        ph = self._lot_frame_photo(img, None)
+        self._lot_stage_photo = ph
+        self._lot_stage_size = (w, h)
+        self._lot_stage_mode = str(mode)
+        self._lot_stage_rects = list(rects or [])
+        self._lot_stage_style = getattr(self, "_lot_stage_style", None)
+        self._lot_three_hover = -1
+        self._lot_draw_active = -1
+        try:
+            lab.configure(image=ph, cursor=cursor)
+        except Exception:
+            pass
+        # 默认贴在悬浮窗左侧；用户拖动过就保持用户位置（同一轮抽签内不跳回）
+        vx, vy, vw, vh = virtual_screen_rect(self.root)
+        upos = getattr(self, "_lot_stage_user_pos", None)
+        if upos is not None:
+            x, y = int(upos[0]), int(upos[1])
+            if not (vx - w + 50 <= x <= vx + vw - 50 and vy - 10 <= y <= vy + vh - 30):
+                upos = None
+        if upos is None:
+            x, y = self._lot_side_pos(w, h)
+        self._lot_stage_drag = None
+        place_toplevel_exact(stage, w, h, x, y)
+        try:
+            stage.deiconify()
+            self._aux_lift(stage)
+        except Exception:
+            pass
+        self._charm_tab_visible = True
+        self._charm_hover_grace_until = time.time() + 0.55
+        self._lot_watch_start()
+
+    def _lot_stage_paint(self, img, rects=None, cursor=None):
+        lab = getattr(self, "_lot_stage_label", None)
+        if lab is None:
+            return
+        ph = self._lot_frame_photo(img, None)
+        self._lot_stage_photo = ph
+        try:
+            if cursor is not None:
+                lab.configure(image=ph, cursor=cursor)
+            else:
+                lab.configure(image=ph)
+        except Exception:
+            pass
+        if rects is not None:
+            self._lot_stage_rects = list(rects)
+
+    @staticmethod
+    def _lot_hit(rects, x, y):
+        for action, r in (rects or []):
+            try:
+                if r[0] <= x < r[2] and r[1] <= y < r[3]:
+                    return action
+            except Exception:
+                pass
+        return None
+
+    def _lot_stage_press(self, e):
+        stage = getattr(self, "_lot_stage_win", None)
+        if stage is None:
+            return "break"
+        try:
+            self._lot_stage_drag = {
+                "active": True, "moved": False,
+                "px": int(e.x_root), "py": int(e.y_root),
+                "wx": int(stage.winfo_rootx()), "wy": int(stage.winfo_rooty()),
+            }
+        except Exception:
+            self._lot_stage_drag = None
+        return None
+
+    def _lot_stage_save_pos(self, stage):
+        try:
+            if stage is not None and stage.winfo_exists():
+                self._lot_stage_user_pos = (int(stage.winfo_rootx()), int(stage.winfo_rooty()))
+        except Exception:
+            pass
+
+    def _lot_stage_drag_move(self, e):
+        d = getattr(self, "_lot_stage_drag", None)
+        stage = getattr(self, "_lot_stage_win", None)
+        if not d or stage is None or not d.get("active"):
+            return "break"
+        try:
+            dx = int(e.x_root) - int(d["px"])
+            dy = int(e.y_root) - int(d["py"])
+            if not d.get("moved") and abs(dx) + abs(dy) < 5:
+                return "break"
+            d["moved"] = True
+            sw, sh = self._lot_stage_size if getattr(self, "_lot_stage_size", None) else (
+                int(stage.winfo_width()), int(stage.winfo_height()))
+            nx = int(d["wx"]) + dx
+            ny = int(d["wy"]) + dy
+            self._lot_stage_user_pos = (nx, ny)
+            place_toplevel_exact(stage, int(sw), int(sh), nx, ny)
+        except Exception:
+            pass
+        return "break"
+
+    def _lot_stage_release(self, e):
+        d = getattr(self, "_lot_stage_drag", None)
+        stage = getattr(self, "_lot_stage_win", None)
+        if d and d.get("active"):
+            d["active"] = False
+            if d.get("moved"):
+                self._lot_stage_drag = None
+                return "break"
+        self._lot_stage_drag = None
+        if d and d.get("moved"):
+            self._lot_stage_save_pos(stage)
+            return "break"
+        self._lot_stage_click(e)
+        return "break"
+
+    def _lot_stage_click(self, e):
+        try:
+            mode = getattr(self, "_lot_stage_mode", None)
+            rects = list(getattr(self, "_lot_stage_rects", []) or [])
+            x, y = int(e.x), int(e.y)
+            if mode == "category":
+                act = self._lot_hit(rects, x, y)
+                if act and act[0] == "cat":
+                    self._lot_category_pick(act[1])
+                return "break"
+            if mode == "limit":
+                act = self._lot_hit(rects, x, y)
+                if act and act[0] == "limit_today":
+                    self._lot_today_open(replace=True)
+                return "break"
+            if mode == "three":
+                if getattr(self, "_lot_anim_busy", False):
+                    return "break"
+                act = self._lot_hit(rects, x, y)
+                if act and act[0] == "pick":
+                    self._lot_three_pick(int(act[1]))
+                return "break"
+            if mode == "draw":
+                if getattr(self, "_lot_draw_locked", False) or getattr(self, "_lot_anim_busy", False):
+                    return "break"
+                g = getattr(self, "_lot_draw_geom", None)
+                if g:
+                    w, h = g[0], g[1]
+                    idx = _lot_draw_nearest(x, y, w, h)
+                    if idx >= 0:
+                        self._lot_draw_pick(idx)
+                return "break"
+            if mode == "jiao":
+                act = self._lot_hit(rects, x, y)
+                if act and act[0] == "jiao":
+                    self._lot_jiao_roll()
+                return "break"
+            if mode == "result":
+                if not bool(getattr(self, "_lot_result_ready", False)):
+                    return "break"
+                act = self._lot_hit(rects, x, y)
+                if act and act[0] == "view":
+                    self._lot_open_explain()
+                elif act and act[0] == "x":
+                    self._lot_close_all(refresh=True)
+                return "break"
+        except Exception:
+            pass
+        return "break"
+
+    def _lot_stage_motion(self, e):
+        try:
+            mode = getattr(self, "_lot_stage_mode", None)
+            x, y = int(e.x), int(e.y)
+            if mode == "three":
+                idx = -1
+                for action, r in (getattr(self, "_lot_stage_rects", []) or []):
+                    if action[0] == "pick" and r[0] <= x < r[2] and r[1] <= y < r[3]:
+                        idx = int(action[1])
+                        break
+                if idx != getattr(self, "_lot_three_hover", -1):
+                    self._lot_three_hover = idx
+                    self._lot_three_render(idx)
+            elif mode == "draw":
+                g = getattr(self, "_lot_draw_geom", None)
+                if g and not getattr(self, "_lot_draw_locked", False):
+                    idx = _lot_draw_nearest(x, y, g[0], g[1])
+                    self._lot_draw_set_active(idx)
+        except Exception:
+            pass
+
+    def _lot_stage_leave(self, _e=None):
+        try:
+            if getattr(self, "_lot_stage_mode", None) == "three" and getattr(self, "_lot_three_hover", -1) != -1:
+                self._lot_three_hover = -1
+                self._lot_three_render(-1)
+            elif getattr(self, "_lot_stage_mode", None) == "draw":
+                self._lot_draw_set_active(-1)
+        except Exception:
+            pass
+
+    # ---------- 问事类型 ----------
+    def _lot_category_pick(self, cat):
+        if getattr(self, "_lot_anim_busy", False):
+            return
+        try:
+            today, count, limit, _recs = self._lot_daily_sync()
+            if count >= limit:
+                self._lot_show_limit(count, limit, today)
+                return
+            style = normalize_lot_style(self.cfg.get("lot_style"))
+            self._lot_style_cur = style
+            self._lot_stage_style = style
+            self._lot_draw_cat = str(cat or "chance")
+            need = 3 if style == "three" else 1
+            self._lot_candidates = self._lot_draw_random_signs(need)
+            self._lot_selected = None
+            self._lot_picked = False
+            self._lot_picking = False
+            self._lot_recorded = False
+            self._lot_current = None
+            self._lot_draw_locked = False
+            self._lot_anim_busy = True
+            if style == "draw":
+                self._lot_start_draw_tube()
+            else:
+                self._lot_start_shake_anim(style)
+        except Exception:
+            self._lot_anim_busy = False
+            pass
+
+    # ---------- 摇签筒 ----------
+    def _lot_start_shake_anim(self, style):
+        try:
+            s = float(self._charm_metrics().get("scale", 1.0))
+            w = max(64, int(round(132 * s)))
+            h = max(86, int(round(178 * s)))
+            cw, ch, mx, my = _lot_tube_geometry(w, h)
+            seal = self._lot_deck_seal_for_draw()
+            self._lot_shake_geom = (w, h, cw, ch, seal)
+            im0 = render_lot_tube_frame(w, h, 0.0, 0.0, 0.0, seal)
+            self._lot_stage_open(cw, ch, "tube_shake", im0, [], cursor="arrow")
+            self._lot_sfx("sfx_lot_shake.wav")
+            self._lot_anim_token = int(getattr(self, "_lot_anim_token", 0)) + 1
+            token = self._lot_anim_token
+            self._lot_shake_t0 = time.time()
+            self._lot_anim_busy = True
+            self._lot_shake_tick(token, style)
+        except Exception:
+            self._lot_anim_busy = False
+            pass
+
+    def _lot_shake_tick(self, token, style):
+        try:
+            if token != getattr(self, "_lot_anim_token", 0):
+                return
+            stage = getattr(self, "_lot_stage_win", None)
+            if stage is None:
+                return
+            try:
+                if not stage.winfo_exists():
+                    return
+            except Exception:
+                return
+            now = time.time()
+            elapsed = now - float(getattr(self, "_lot_shake_t0", now))
+            p = elapsed / float(LOT_SHAKE_DURATION)
+            if p >= 1.0:
+                self._lot_anim_job = None
+                self._lot_anim_busy = False
+                style = str(style or getattr(self, "_lot_stage_style", "three"))
+                if style == "three":
+                    self._lot_show_three_backs()
+                elif style == "shengjiao":
+                    self._lot_show_shengjiao()
+                else:
+                    self._lot_pick(0)
+                return
+            w, h, cw, ch, seal = self._lot_shake_geom
+            # 越摇越起势，末尾稍缓；竹签抖动与筒身摆角分开
+            amp = 12.0 * (0.55 + 0.45 * min(1.0, elapsed / 0.45))
+            rot = (amp * math.sin(elapsed * 15.5) + 3.2 * math.sin(elapsed * 9.1 + 0.7)) * (1.0 - 0.28 * p)
+            jig = 0.45 + 0.55 * abs(math.sin(elapsed * 19.0 + 0.3))
+            glow = 0.35 + 0.35 * math.sin(elapsed * 10.5)
+            im = render_lot_tube_frame(w, h, rot, jig, glow, seal)
+            ph = self._lot_frame_photo(im, ("lot_tube_anim", w, h, round(rot, 1), round(jig, 1), round(glow, 1), seal))
+            self._lot_stage_photo = ph
+            try:
+                self._lot_stage_label.configure(image=ph)
+            except Exception:
+                return
+            self._lot_anim_job = self.root.after(
+                LOT_SHAKE_FRAME_MS, lambda: self._lot_shake_tick(token, style))
+        except Exception:
+            self._lot_anim_job = None
+
+    # ---------- 三签择一 ----------
+    def _lot_show_three_backs(self):
+        try:
+            cands = list(self._lot_candidates[:3])
+            if len(cands) < 3:
+                self._lot_pick(0)
+                return
+            s = float(self._charm_metrics().get("scale", 1.0))
+            card_w = max(40, int(round(LOT_CARD_W * s)))
+            card_h = max(80, int(round(LOT_CARD_H * s)))
+            pad = max(4, int(round(LOT_CARD_PAD * s)))
+            seals = tuple(str(c.get("seal") or "道") for c in cands)
+            stage_w = card_w * 3 + int(round(66 * s))
+            stage_h = card_h + int(round(64 * s))
+            self._lot_three_geom = (stage_w, stage_h, card_w, card_h, pad, seals)
+            self._lot_three_hover = -1
+            im = render_lot_three_stage(stage_w, stage_h, card_w, card_h, pad, seals, -1, 0.0)
+            rects = _lot_three_hit_rects(stage_w, stage_h, card_w, card_h)
+            self._lot_anim_busy = False
+            self._lot_picking = False
+            self._lot_picked = False
+            self._lot_stage_open(stage_w, stage_h, "three", im, rects, cursor="hand2")
+        except Exception:
+            self._lot_anim_busy = False
+            pass
+
+    def _lot_three_render(self, active_idx):
+        try:
+            g = getattr(self, "_lot_three_geom", None)
+            if not g:
+                return
+            stage_w, stage_h, card_w, card_h, pad, seals = g
+            im = render_lot_three_stage(stage_w, stage_h, card_w, card_h, pad, seals, int(active_idx), 0.0)
+            self._lot_stage_paint(im, cursor="hand2")
+        except Exception:
+            pass
+
+    def _lot_three_pick(self, idx):
+        if getattr(self, "_lot_picked", False) or getattr(self, "_lot_anim_busy", False):
+            return
+        try:
+            if idx < 0 or idx >= len(self._lot_candidates):
+                return
+            sign = self._lot_candidates[int(idx)]
+            self._lot_picked = True
+            self._lot_anim_busy = True
+            self._lot_selected = sign
+            self._lot_candidates = [sign]
+            self._lot_sfx("sfx_lot_pick.wav")
+            self._lot_flip_to_result(sign)
+        except Exception:
+            self._lot_anim_busy = False
+            pass
+
+    # ---------- 签筒直抽 ----------
+    def _lot_draw_dims(self):
+        s = float(self._charm_metrics().get("scale", 1.0))
+        sf = max(0.82, min(1.12, 0.90 * s))
+        w = max(180, int(round(LOT_DRAW_W * sf)))
+        h = max(230, int(round(LOT_DRAW_H * sf)))
+        return w, h
+
+    def _lot_start_draw_tube(self):
+        try:
+            if not self._lot_candidates:
+                self._lot_candidates = self._lot_draw_random_signs(1)
+            w, h = self._lot_draw_dims()
+            seal = self._lot_deck_seal_for_draw()
+            self._lot_draw_geom = (w, h, seal)
+            self._lot_draw_locked = False
+            self._lot_draw_active = -1
+            self._lot_anim_busy = False
+            self._lot_picked = False
+            self._lot_stage_style = "draw"
+            im = render_lot_draw_tube(w, h, -1, seal)
+            self._lot_stage_open(w, h, "draw", im, [], cursor="hand2")
+        except Exception:
+            self._lot_anim_busy = False
+            pass
+
+    def _lot_draw_set_active(self, idx):
+        try:
+            if getattr(self, "_lot_draw_locked", False):
+                return
+            if getattr(self, "_lot_stage_mode", None) != "draw":
+                return
+            g = getattr(self, "_lot_draw_geom", None)
+            if not g:
+                return
+            idx = int(idx)
+            if idx == getattr(self, "_lot_draw_active", -2):
+                return
+            w, h, seal = g
+            im = render_lot_draw_tube(w, h, idx, seal)
+            self._lot_stage_paint(im, cursor="hand2")
+            self._lot_draw_active = idx
+        except Exception:
+            pass
+
+    def _lot_draw_pick(self, idx):
+        if getattr(self, "_lot_draw_locked", False) or getattr(self, "_lot_anim_busy", False):
+            return
+        try:
+            g = getattr(self, "_lot_draw_geom", None)
+            if not g or int(idx) < 0:
+                return
+            if not self._lot_candidates:
+                return
+            sign = self._lot_candidates[0]
+            self._lot_selected = sign
+            self._lot_draw_locked = True
+            self._lot_picked = True
+            self._lot_anim_busy = True
+            self._lot_anim_token = int(getattr(self, "_lot_anim_token", 0)) + 1
+            token = self._lot_anim_token
+            self._lot_draw_lift_t0 = time.time()
+            self._lot_draw_lift_idx = int(idx)
+            self._lot_sfx("sfx_lot_pick.wav")
+            self._lot_draw_lift_tick(token, sign)
+        except Exception:
+            self._lot_draw_locked = False
+            self._lot_anim_busy = False
+            pass
+
+    def _lot_draw_lift_tick(self, token, sign):
+        try:
+            if token != getattr(self, "_lot_anim_token", 0):
+                return
+            g = getattr(self, "_lot_draw_geom", None)
+            if not g:
+                return
+            w, h, seal = g
+            elapsed = time.time() - float(getattr(self, "_lot_draw_lift_t0", time.time()))
+            p = min(1.0, elapsed / 0.26)
+            e = p * p * (3.0 - 2.0 * p)
+            lift = 26.0 * e
+            im = render_lot_draw_tube(w, h, self._lot_draw_lift_idx, seal, lift=lift)
+            self._lot_stage_paint(im, cursor="hand2")
+            if p < 1.0:
+                self._lot_anim_job = self.root.after(
+                    24, lambda: self._lot_draw_lift_tick(token, sign))
+            else:
+                self._lot_anim_job = None
+                self._lot_draw_locked = False
+                self._lot_flip_to_result(sign)
+        except Exception:
+            self._lot_anim_job = None
+
+    # ---------- 掷筊问签 ----------
+    def _lot_show_shengjiao(self):
+        try:
+            sf = self._lot_stage_scale(0.95, 0.86, 1.15)
+            w = max(140, int(round(176 * sf)))
+            h = max(250, int(round(310 * sf)))
+            seal = self._lot_deck_seal_for_draw()
+            self._lot_jiao_stage_geom = (w, h, seal)
+            self._lot_jiao_tries = 0
+            self._lot_jiao_rolling = False
+            self._lot_jiao_job = None
+            self._lot_jiao_token = int(getattr(self, "_lot_jiao_token", 0)) + 1
+            self._lot_anim_busy = False
+            self._lot_picked = False
+            self._lot_stage_style = "shengjiao"
+            self._lot_jiao_state = {"flat_l": True, "flat_r": False, "off_l": (0.0, 0.0), "off_r": (0.0, 0.0),
+                                    "ang_l": 0.0, "ang_r": 0.0, "status": "掷筊请示",
+                                    "hint": "心诚默念所问，点下方筊杯", "bright": False, "card_state": "back"}
+            im, rects = render_lot_jiao_stage(
+                w, h, seal=seal, flat_l=True, flat_r=False, off_l=(0.0, 0.0), off_r=(0.0, 0.0),
+                ang_l=0.0, ang_r=0.0, status="掷筊请示", hint="心诚默念所问，点下方筊杯",
+                bright=False, card_state="back")
+            self._lot_stage_open(w, h, "jiao", im, rects, cursor="hand2")
+        except Exception:
+            self._lot_anim_busy = False
+            pass
+
+    def _lot_jiao_render(self, **kw):
+        try:
+            g = getattr(self, "_lot_jiao_stage_geom", None)
+            if not g:
+                return
+            w, h, seal = g
+            st = dict(getattr(self, "_lot_jiao_state", None) or {})
+            st.update(kw)
+            self._lot_jiao_state = st
+            sign = self._lot_candidates[0] if self._lot_candidates else None
+            im, _rects = render_lot_jiao_stage(
+                w, h, seal=seal,
+                flat_l=bool(st.get("flat_l", True)), flat_r=bool(st.get("flat_r", False)),
+                off_l=st.get("off_l", (0.0, 0.0)), off_r=st.get("off_r", (0.0, 0.0)),
+                ang_l=float(st.get("ang_l", 0.0)), ang_r=float(st.get("ang_r", 0.0)),
+                status=str(st.get("status") or ""), hint=str(st.get("hint") or ""),
+                bright=bool(st.get("bright", False)), card_state=str(st.get("card_state", "back")),
+                front_sign=sign)
+            self._lot_stage_paint(im, cursor="hand2")
+        except Exception:
+            pass
+
+    def _lot_jiao_roll(self):
+        try:
+            if getattr(self, "_lot_stage_mode", None) != "jiao":
+                return
+            if getattr(self, "_lot_jiao_rolling", False) or getattr(self, "_lot_picked", False):
+                return
+            g = getattr(self, "_lot_jiao_stage_geom", None)
+            if not g or not self._lot_candidates:
+                return
+            w, h, seal = g
+            tries = int(getattr(self, "_lot_jiao_tries", 0) or 0)
+            if tries >= 2:
+                outcome = "sheng"
+            else:
+                r = random.random()
+                outcome = "sheng" if r < 0.46 else ("xiao" if r < 0.76 else "yin")
+            if outcome == "sheng":
+                fl, fr = (True, False) if random.random() < 0.5 else (False, True)
+            elif outcome == "xiao":
+                fl, fr = True, True
+            else:
+                fl, fr = False, False
+            self._lot_jiao_tries = tries + 1
+            self._lot_jiao_rolling = True
+            self._lot_anim_busy = True
+            self._lot_jiao_token = int(getattr(self, "_lot_jiao_token", 0)) + 1
+            token = self._lot_jiao_token
+            self._lot_jiao_roll_t0 = time.time()
+            self._lot_jiao_outcome = (outcome, fl, fr)
+            self._lot_jiao_roll_tick(token)
+        except Exception:
+            self._lot_jiao_rolling = False
+            self._lot_anim_busy = False
+            pass
+
+    def _lot_jiao_roll_tick(self, token):
+        try:
+            if token != getattr(self, "_lot_jiao_token", 0):
+                return
+            if getattr(self, "_lot_stage_mode", None) != "jiao":
+                return
+            g = getattr(self, "_lot_jiao_stage_geom", None)
+            if not g:
+                return
+            w, h, seal = g
+            now = time.time()
+            elapsed = now - float(getattr(self, "_lot_jiao_roll_t0", now))
+            dur = 0.80
+            p = min(1.0, elapsed / dur)
+            outcome, fl_fin, fr_fin = getattr(self, "_lot_jiao_outcome", ("sheng", True, False))
+            if p < 1.0:
+                # 抛物线抛起 + 空中翻转，左右略分开
+                jump = -math.sin(p * math.pi) * h * 0.30
+                if p < 0.72:
+                    fl = (int(p * 100) // 15) % 2 == 0
+                    fr = (int(p * 100) // 11) % 2 == 0
+                else:
+                    fl, fr = fl_fin, fr_fin
+                off_l = (math.sin(p * 2.0 * math.pi) * w * 0.045, jump)
+                off_r = (-math.sin(p * 2.0 * math.pi) * w * 0.040, jump * 0.94)
+                ang_l = 500.0 * p
+                ang_r = -470.0 * p
+                self._lot_jiao_render(flat_l=fl, flat_r=fr, off_l=off_l, off_r=off_r,
+                                      ang_l=ang_l, ang_r=ang_r, bright=(p > 0.55),
+                                      status="筊杯翻转中…", hint="心诚则灵，稍候片刻")
+                self._lot_jiao_job = self.root.after(30, lambda: self._lot_jiao_roll_tick(token))
+                return
+            # 落地：回到平面/凸面，角度归零
+            self._lot_jiao_job = None
+            self._lot_jiao_rolling = False
+            if outcome == "sheng":
+                st, hint = "圣筊 · 一平一凸，定签", "圣筊已现，正在为你翻签…"
+                self._lot_jiao_render(flat_l=fl_fin, flat_r=fr_fin, off_l=(0.0, 0.0), off_r=(0.0, 0.0),
+                                      ang_l=0.0, ang_r=0.0, bright=True, status=st, hint=hint,
+                                      card_state="back")
+                self._lot_picked = True
+                self._lot_anim_busy = True
+                self._lot_sfx("sfx_lot_pick.wav")
+                sign = self._lot_candidates[0]
+                self._lot_selected = sign
+                self._lot_jiao_job = self.root.after(480, lambda: self._lot_flip_to_result(sign))
+            elif outcome == "xiao":
+                st, hint = "笑筊 · 两平面，再请示一次", "笑筊未定，可再点筊杯请示"
+                self._lot_jiao_render(flat_l=True, flat_r=True, off_l=(0.0, 0.0), off_r=(0.0, 0.0),
+                                      ang_l=0.0, ang_r=0.0, bright=False, status=st, hint=hint,
+                                      card_state="back")
+                self._lot_anim_busy = False
+            else:
+                st, hint = "阴筊 · 两凸面，再请示一次", "阴筊未定，可再点筊杯请示"
+                self._lot_jiao_render(flat_l=False, flat_r=False, off_l=(0.0, 0.0), off_r=(0.0, 0.0),
+                                      ang_l=0.0, ang_r=0.0, bright=False, status=st, hint=hint,
+                                      card_state="back")
+                self._lot_anim_busy = False
+        except Exception:
+            self._lot_jiao_job = None
+
+    # ---------- 定签、翻面 ----------
+    def _lot_pick(self, idx):
+        """摇签筒 / 自动定签。"""
+        if getattr(self, "_lot_picked", False):
+            return
+        try:
+            if idx < 0 or idx >= len(self._lot_candidates):
+                return
+            sign = self._lot_candidates[int(idx)]
+            self._lot_picked = True
+            self._lot_anim_busy = True
+            self._lot_selected = sign
+            self._lot_candidates = [sign]
+            self._lot_sfx("sfx_lot_pick.wav")
+            self._lot_flip_to_result(sign)
+        except Exception:
+            self._lot_anim_busy = False
+            pass
+
+    def _lot_flip_to_result(self, sign):
+        try:
+            if sign is None:
+                return
+            today, count, limit, _recs = self._lot_daily_sync()
+            if count >= limit:
+                self._lot_anim_busy = False
+                self._lot_show_limit(count, limit, today)
+                return
+            s = float(self._charm_metrics().get("scale", 1.0))
+            card_w = max(40, int(round(LOT_CARD_W * s)))
+            card_h = max(80, int(round(LOT_CARD_H * s)))
+            pad = max(4, int(round(LOT_CARD_PAD * s)))
+            out_w = max(150, int(round(176 * s)))
+            out_h = max(280, int(round(320 * s)))
+            seal = str(sign.get("seal") or "道")
+            back2 = render_lot_slip_back(card_w * 2, card_h * 2, pad * 2, seal, False)
+            front2 = render_lot_slip_front(sign, card_w * 2, card_h * 2, pad * 2, lot_slip_variant(sign))
+            flip_dir = -1 if random.random() < 0.5 else 1
+            start_angle = float(flip_dir) * random.uniform(8.5, 12.5)
+            final_angle = float(flip_dir) * random.uniform(2.0, 5.0) if random.random() < 0.72 else -float(flip_dir) * random.uniform(2.0, 4.5)
+            nth = int(count) + 1
+            if not getattr(self, "_lot_recorded", False):
+                rec = self._lot_record_sign(sign, nth, today)
+                self._lot_current = rec
+                self._lot_recorded = True
+            else:
+                rec = self._lot_current or {}
+            self._lot_result_meta = {
+                "sign": dict(sign), "card_w": card_w, "card_h": card_h, "pad": pad,
+                "out_w": out_w, "out_h": out_h, "back2": back2, "front2": front2,
+                "start_angle": start_angle, "final_angle": final_angle, "flip_dir": flip_dir, "nth": nth,
+                "limit": int(limit), "seal": seal,
+            }
+            self._lot_result_ready = False
+            self._lot_anim_busy = True
+            self._lot_flip_token = int(getattr(self, "_lot_flip_token", 0)) + 1
+            token = self._lot_flip_token
+            self._lot_flip_frame = 0
+            # 起始帧：背面签牌倾斜摇出；之后逐帧翻面
+            c0 = _lot_flip_card(back2, front2, 0.0, flip_dir)
+            im0, _r0 = render_lot_result_stage(
+                out_w, out_h, c0, start_angle, ready=False, count=nth, limit=int(limit),
+                seal=seal, glow=0.0, card_key="start%d" % token)
+            self._lot_stage_open(out_w, out_h, "result", im0, [], cursor="arrow")
+            self._lot_flip_t0 = time.time()
+            self._lot_flip_tick(token)
+        except Exception:
+            self._lot_anim_busy = False
+            pass
+
+    def _lot_flip_tick(self, token):
+        try:
+            if token != getattr(self, "_lot_flip_token", 0):
+                return
+            meta = getattr(self, "_lot_result_meta", None)
+            if not meta:
+                return
+            stage = getattr(self, "_lot_stage_win", None)
+            if stage is None:
+                return
+            try:
+                if not stage.winfo_exists():
+                    return
+            except Exception:
+                return
+            now = time.time()
+            dur = 0.66
+            p = min(1.0, (now - float(getattr(self, "_lot_flip_t0", now))) / dur)
+            e = p * p * (3.0 - 2.0 * p)
+            back2 = meta["back2"]; front2 = meta["front2"]
+            ang = meta["start_angle"] + (meta["final_angle"] - meta["start_angle"]) * e
+            card2 = _lot_flip_card(back2, front2, e, meta["flip_dir"])
+            if p < 1.0:
+                self._lot_flip_frame = int(getattr(self, "_lot_flip_frame", 0)) + 1
+                im, _r = render_lot_result_stage(
+                    meta["out_w"], meta["out_h"], card2, ang, ready=False,
+                    count=meta["nth"], limit=meta["limit"], seal=meta["seal"],
+                    glow=0.25 + 0.65 * e, card_key="flip%d_%d" % (token, self._lot_flip_frame))
+                self._lot_stage_paint(im, cursor="arrow")
+                self._lot_flip_job = self.root.after(LOT_FLIP_MS, lambda: self._lot_flip_tick(token))
+                return
+            # 翻面落定：显示 查看解释 / × / 今日第 N 次
+            self._lot_flip_job = None
+            footer = "今日第 %d 次 / 共 %d 次" % (int(meta["nth"]), int(meta["limit"]))
+            im, rects = render_lot_result_stage(
+                meta["out_w"], meta["out_h"], front2, meta["final_angle"], ready=True,
+                count=meta["nth"], limit=meta["limit"], seal=meta["seal"], glow=1.0,
+                footer_text=footer, card_key="ready%d" % token)
+            self._lot_stage_paint(im, rects=rects, cursor="hand2")
+            self._lot_stage_rects = list(rects)
+            self._lot_result_ready = True
+            self._lot_anim_busy = False
+            self._lot_sfx("sfx_lot_reveal.wav")
+            try:
+                delattr(self, "_lot_flip_start_angle")
+            except Exception:
+                pass
+            self._lot_watch_start()
+        except Exception:
+            self._lot_flip_job = None
+            self._lot_anim_busy = False
+
+    # ---------- 解释小窗 ----------
+    def _lot_open_explain(self, rec=None):
+        try:
+            if rec is None:
+                rec = getattr(self, "_lot_current", None)
+            if not rec:
+                return
+            self._lot_close_explain()
+            rec = dict(rec)
+            win = self._new_aux()
+            win.withdraw()
+            win.overrideredirect(True)
+            win.configure(bg="#1c130f")
+            try:
+                win.attributes("-topmost", self._aux_topmost())
+            except Exception:
+                pass
+            win.resizable(False, False)
+            W_EX, H_EX = 430, 580
+            try:
+                vx, vy, vw, vh = virtual_screen_rect(self.root)
+                H_EX = max(420, min(660, int(vh) - 80))
+            except Exception:
+                pass
+            shell = tk.Frame(win, bg="#1c130f", highlightthickness=1, highlightbackground="#7a5c37")
+            shell.pack(fill="both", expand=True)
+            outer = tk.Frame(shell, bg="#1c130f")
+            outer.pack(fill="both", expand=True, padx=14, pady=(10, 10))
+            # 自绘标题栏（不使用 Windows 原生标题栏；可拖动）
+            bar = tk.Frame(outer, bg="#1c130f")
+            bar.pack(fill="x")
+            bar_title = tk.Label(bar, text="%s · 第%d签" % (rec.get("deck_name") or "道门灵签", int(rec.get("no") or 0)),
+                                 bg="#1c130f", fg="#c9b08a", font=("Microsoft YaHei UI", 9))
+            bar_title.pack(side="left")
+            xbtn = tk.Label(bar, text="✕", bg="#1c130f", fg="#c9b598", font=("Microsoft YaHei UI", 12),
+                            cursor="hand2", padx=4)
+            xbtn.pack(side="right")
+            xbtn.bind("<Button-1>", lambda e: self._lot_close_explain())
+            xbtn.bind("<Enter>", lambda e: xbtn.configure(fg="#ffe4b0"))
+            xbtn.bind("<Leave>", lambda e: xbtn.configure(fg="#c9b598"))
+            # 顶部标题
+            top = tk.Frame(outer, bg="#1c130f")
+            top.pack(fill="x", pady=(2, 0))
+            rank_lbl = tk.Label(top, text=str(rec.get("rank") or "吉签"), bg="#1c130f", fg="#ffd98d",
+                                font=("KaiTi", 21, "bold"))
+            rank_lbl.pack(anchor="w")
+            sub = "%s · 第%d签  %s" % (rec.get("deck_name") or "道门灵签", int(rec.get("no") or 0), rec.get("name") or "")
+            sub_lbl = tk.Label(top, text=sub, bg="#1c130f", fg="#f0dfc4", font=("Microsoft YaHei UI", 10))
+            sub_lbl.pack(anchor="w", pady=(2, 0))
+            meta = "所问：%s    ·    %s    ·    今日第%d次" % (
+                rec.get("cat_name") or "综合",
+                self._lot_date_text(rec.get("date"), with_week=True),
+                int(rec.get("nth") or 1))
+            meta_lbl = tk.Label(top, text=meta, bg="#1c130f", fg="#b8a58a", font=("Microsoft YaHei UI", 9))
+            meta_lbl.pack(anchor="w", pady=(3, 0))
+            tk.Frame(outer, bg="#6d5434", height=1).pack(fill="x", pady=(8, 6))
+            # 正文区（只读 Text + 滚动条）
+            body_wrap = tk.Frame(outer, bg="#1c130f")
+            body_wrap.pack(fill="both", expand=True)
+            txt = tk.Text(body_wrap, bg="#211712", fg="#efe1ca", relief="flat", bd=0, wrap="word",
+                          padx=14, pady=12, insertbackground="#efe1ca", highlightthickness=0,
+                          font=("Microsoft YaHei UI", 10), spacing1=2, spacing3=4)
+            sb = tk.Scrollbar(body_wrap, orient="vertical", command=txt.yview)
+            txt.configure(yscrollcommand=sb.set)
+            txt.pack(side="left", fill="both", expand=True)
+            sb.pack(side="right", fill="y")
+            txt.tag_configure("poem", font=("KaiTi", 15), foreground="#fff0d2", justify="center",
+                              spacing1=6, spacing3=6)
+            txt.tag_configure("sec", font=("Microsoft YaHei UI", 10, "bold"), foreground="#ffcf86",
+                              spacing1=10, spacing3=3)
+            txt.tag_configure("body", font=("Microsoft YaHei UI", 10), foreground="#eadcc7", spacing3=5,
+                              lmargin1=2, lmargin2=2)
+            txt.tag_configure("small", font=("Microsoft YaHei UI", 9), foreground="#a8967f", spacing1=8)
+            txt.tag_configure("duan", font=("Microsoft YaHei UI", 9), foreground="#dec9a7", spacing3=3,
+                              lmargin1=10, lmargin2=10)
+            # 签诗
+            verse = [str(v) for v in (rec.get("verse") or []) if str(v).strip()]
+            if verse:
+                txt.insert("end", "\n".join(verse) + "\n", "poem")
+            # 签解
+            if rec.get("explain"):
+                txt.insert("end", "【签解】\n", "sec")
+                txt.insert("end", str(rec.get("explain")) + "\n", "body")
+            # 分项断语
+            duan = rec.get("duanyu") or []
+            if duan:
+                txt.insert("end", "【分项】\n", "sec")
+                for row in duan[:8]:
+                    try:
+                        lab, val = str(row[0]), str(row[1])
+                    except Exception:
+                        continue
+                    txt.insert("end", "· %s：%s\n" % (lab, val), "duan")
+            # 行事指引
+            try:
+                day = datetime.date.fromisoformat(str(rec.get("date")))
+            except Exception:
+                day = datetime.date.today()
+            daily = lot_daily_reading(rec, day)
+            guide = str(rec.get("guide") or daily.get("guide") or "")
+            if guide:
+                txt.insert("end", "【行事指引】\n", "sec")
+                txt.insert("end", guide + "\n", "body")
+            txt.insert("end", "【今日提示】\n", "sec")
+            txt.insert("end", str(daily.get("focus") or "") + "\n", "body")
+            txt.insert("end", "【今日宜忌】\n", "sec")
+            yi = "、".join(daily.get("yi") or [])
+            ji = "、".join(daily.get("ji") or [])
+            txt.insert("end", "宜：%s\n忌：%s\n" % (yi, ji), "body")
+            txt.insert("end", "\n一签问一事 · 签解仅供参考，事在人为。", "small")
+            txt.configure(state="disabled")
+            # 底部按钮
+            foot = tk.Frame(outer, bg="#1c130f")
+            foot.pack(fill="x", pady=(8, 0))
+            tk.Button(foot, text="收起", command=self._lot_close_explain, bg="#5f3b24", fg="#ffe4b0",
+                      activebackground="#7b4e30", activeforeground="#fff3d8", relief="flat", bd=0,
+                      padx=20, pady=4, cursor="hand2", font=("Microsoft YaHei UI", 9, "bold")).pack(side="right")
+            try:
+                win.bind("<Escape>", lambda e: self._lot_close_explain())
+                win.protocol("WM_DELETE_WINDOW", self._lot_close_explain)
+            except Exception:
+                pass
+            # 结论窗也放在悬浮窗左侧；若左侧已有签面舞台，则尽量放在签面左边不遮挡
+            win.geometry("%dx%d" % (W_EX, H_EX))
+            win.update_idletasks()
+            vx, vy, vw, vh = virtual_screen_rect(self.root)
+            px, py = self._lot_side_pos(W_EX, H_EX)
+            stage = getattr(self, "_lot_stage_win", None)
+            if stage is not None:
+                try:
+                    if stage.winfo_exists() and stage.state() != "withdrawn":
+                        sx, sy = stage.winfo_rootx(), stage.winfo_rooty()
+                        cand = sx - W_EX - 10
+                        if cand >= vx + 4:
+                            px, py = cand, sy
+                except Exception:
+                    pass
+            px = max(vx + 4, min(vx + vw - W_EX - 4, int(px)))
+            py = max(vy + 4, min(vy + vh - H_EX - 4, int(py)))
+            # 整个解释窗除正文/滚动条/按钮外均可按住拖动（原生拖动，不会卡鼠标）
+            self._bind_drag_tree(win, shell)
+            place_toplevel_exact(win, W_EX, H_EX, px, py)
+            self._lot_explain_win = win
+            self._aux_lift(win)
+            win.deiconify()
+            self._aux_lift(win)
+            self._lot_watch_start()
+        except Exception:
+            try:
+                if "win" in locals() and win is not None:
+                    win.destroy()
+            except Exception:
+                pass
+            pass
+
+    def _lot_close_explain(self):
+        try:
+            w = getattr(self, "_lot_explain_win", None)
+            if w is not None:
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        self._lot_explain_win = None
+
+    # ---------- 今日事 ----------
+    def _lot_today_open(self, replace=False):
+        try:
+            if replace:
+                self._lot_close_all()
+            else:
+                self._lot_close_explain()
+            if getattr(self, "_lot_today_win", None) is not None:
+                self._lot_close_today()
+            today, count, limit, recs = self._lot_daily_sync()
+            try:
+                _wt, wish_recs, wish_used, wish_limit = self._charm_daily_sync()
+            except Exception:
+                wish_recs, wish_used, wish_limit = [], 0, int(self.cfg.get("charm_daily_limit", 3) or 3)
+            alm = lot_almanac(today)
+            win = self._new_aux()
+            win.withdraw()
+            win.overrideredirect(True)
+            win.configure(bg="#1a110e")
+            try:
+                win.attributes("-topmost", self._aux_topmost())
+            except Exception:
+                pass
+            win.resizable(False, False)
+            W_T = 436
+            vis_count = min(len(recs), 10)
+            vis_wishes = min(len(wish_recs), 10)
+            if not recs and not wish_recs:
+                list_h = 168
+            else:
+                list_h = min(300, max(174, 96 + vis_count * 78 + vis_wishes * 60))
+            shell = tk.Frame(win, bg="#1a110e", highlightthickness=1, highlightbackground="#7a5c37")
+            shell.pack(fill="both", expand=True)
+            outer = tk.Frame(shell, bg="#1a110e")
+            outer.pack(fill="both", expand=True, padx=14, pady=(10, 10))
+            head = tk.Frame(outer, bg="#1a110e")
+            head.pack(fill="x")
+            title = tk.Label(head, text="今日记录", bg="#1a110e", fg="#ffd791", font=("KaiTi", 19, "bold"))
+            title.pack(side="left")
+            # V2.4：去掉右上角 ✕，只保留底部「关闭」按钮；窗口常驻，仅手动关闭
+            gz_parts = [x for x in str(alm.get("ganzhi") or "").split() if x]
+            year_gz = gz_parts[0] if gz_parts else ""
+            lun_txt = ""
+            if alm.get("lunar"):
+                lun_txt = "农历" + year_gz + (str(alm.get("zodiac") or "") + "年  " if year_gz else " ") + str(alm.get("lunar") or "")
+            subrow = tk.Frame(outer, bg="#1a110e")
+            subrow.pack(fill="x", pady=(1, 0))
+            date_txt = self._lot_date_text(today, with_week=True) + (("  ·  " + lun_txt) if lun_txt else "")
+            date_lbl = tk.Label(subrow, text=date_txt, bg="#1a110e", fg="#a9967e", font=("Microsoft YaHei UI", 9))
+            date_lbl.pack(side="left")
+            info = "今日已抽 %d / %d 次" % (min(count, limit), limit)
+            if count >= limit:
+                info += " · 已抽完"
+            info_lbl = tk.Label(subrow, text=info, bg="#1a110e", fg="#d9c5a6" if count < limit else "#cf927c",
+                                font=("Microsoft YaHei UI", 9))
+            info_lbl.pack(side="right")
+
+            # ---------- 今日黄历卡片 ----------
+            card = tk.Frame(outer, bg="#241813", highlightthickness=1, highlightbackground="#5b442b")
+            card.pack(fill="x", pady=(7, 6))
+            cbody = tk.Frame(card, bg="#241813")
+            cbody.pack(fill="x", padx=11, pady=8)
+            arow = tk.Frame(cbody, bg="#241813")
+            arow.pack(fill="x")
+            tk.Label(arow, text="今日黄历", bg="#241813", fg="#ffcf86", font=("KaiTi", 13, "bold")).pack(side="left")
+            tr_bits = []
+            if alm.get("clash"):
+                tr_bits.append(str(alm.get("clash")))
+            if alm.get("term"):
+                tr_bits.append("节气·" + str(alm.get("term")))
+            ar = tk.Label(arow, text="  ·  ".join(tr_bits), bg="#241813", fg="#cbb89b",
+                          font=("Microsoft YaHei UI", 8))
+            ar.pack(side="right")
+            if alm.get("lunar"):
+                lunar_line = "农历 " + (year_gz + (str(alm.get("zodiac") or "") + "年  ") if year_gz else "") + str(alm.get("lunar"))
+            else:
+                lunar_line = "农历数据待更新"
+            lunar_lbl = tk.Label(cbody, text=lunar_line, bg="#241813", fg="#f4e3c4",
+                                 font=("KaiTi", 15, "bold"))
+            lunar_lbl.pack(anchor="w", pady=(2, 0))
+            gl_bits = []
+            if gz_parts:
+                if len(gz_parts) >= 3:
+                    gl_bits.append("%s年 %s月 %s日" % (gz_parts[0], gz_parts[1], gz_parts[2]))
+                else:
+                    gl_bits.append(" ".join(gz_parts))
+            if alm.get("officer"):
+                gl_bits.append(str(alm.get("officer")) + "日")
+            if alm.get("god"):
+                gl_bits.append("值神 " + str(alm.get("god")))
+            if alm.get("star"):
+                gl_bits.append("星宿 " + str(alm.get("star")))
+            glbl = tk.Label(cbody, text="  ·  ".join(gl_bits) if gl_bits else "当日黄历数据待更新",
+                            bg="#241813", fg="#b8a488", font=("Microsoft YaHei UI", 8),
+                            anchor="w", justify="left", wraplength=W_T - 68)
+            glbl.pack(anchor="w", pady=(1, 5))
+            drag_widgets = [head, title, subrow, date_lbl, info_lbl, card, cbody, arow, ar, lunar_lbl, glbl]
+            yi_line = ""
+            ji_line = ""
+            if alm.get("yi") or alm.get("ji"):
+                for tag, items, bgc, fgc, tcol in (
+                        ("宜", alm.get("yi") or [], "#3d5a34", "#e9e2c2", "#eadcc7"),
+                        ("忌", alm.get("ji") or [], "#6a2f27", "#f0d4c6", "#ddc4b8")):
+                    rowf = tk.Frame(cbody, bg="#241813")
+                    rowf.pack(fill="x", pady=1)
+                    badge = tk.Label(rowf, text=tag, bg=bgc, fg=fgc, font=("KaiTi", 11, "bold"), width=2)
+                    badge.pack(side="left", anchor="n", padx=(0, 7))
+                    txt = " · ".join(str(x) for x in items[:5]) if items else "—"
+                    if tag == "宜":
+                        yi_line = txt
+                    else:
+                        ji_line = txt
+                    tl = tk.Label(rowf, text=txt, bg="#241813", fg=tcol, font=("Microsoft YaHei UI", 9),
+                                  anchor="w", justify="left", wraplength=W_T - 96)
+                    tl.pack(side="left", fill="x")
+                    drag_widgets.extend([rowf, badge, tl])
+            tk.Frame(outer, bg="#5a442d", height=1).pack(fill="x", pady=(2, 4))
+
+            # ---------- 今日记录（抽签 + 许愿共用滚动区；顺序：黄历 → 今日抽签记录 → 今日许愿） ----------
+            body = tk.Frame(outer, bg="#1a110e")
+            body.pack(fill="x")
+            cv = tk.Canvas(body, bg="#1a110e", highlightthickness=0, bd=0, height=list_h, width=W_T - 46)
+            sb = tk.Scrollbar(body, orient="vertical", command=cv.yview)
+            cv.configure(yscrollcommand=sb.set)
+            cv.pack(side="left", fill="x", expand=True)
+            sb.pack(side="right", fill="y")
+            inner = tk.Frame(cv, bg="#1a110e")
+            cv.create_window((0, 0), window=inner, anchor="nw", width=W_T - 52)
+            # 1) 今日抽签记录
+            dhead = tk.Label(inner, text="今日抽签记录", bg="#1a110e", fg="#ffcf86",
+                             font=("KaiTi", 13, "bold"), anchor="w")
+            dhead.pack(fill="x", pady=(0, 2))
+            drag_widgets.append(dhead)
+            if not recs:
+                empty = tk.Label(inner, text="今日还没有抽签\n\n点左侧抽签徽章，选一个所问类型，\n就会按设置里的签谱与方式抽出今日第一签。",
+                                 bg="#1a110e", fg="#cbb89b", font=("Microsoft YaHei UI", 10),
+                                 justify="center", pady=10)
+                empty.pack(fill="x")
+                drag_widgets.append(empty)
+            else:
+                for r in recs[-10:]:
+                    row = tk.Frame(inner, bg="#2a1b15", highlightthickness=1, highlightbackground="#5b442b")
+                    row.pack(fill="x", pady=4, padx=1)
+                    left = tk.Frame(row, bg="#2a1b15")
+                    left.pack(side="left", fill="x", expand=True, padx=10, pady=6)
+                    t1 = "第%d次 · %s  ·  所问：%s  ·  %s" % (
+                        int(r.get("nth") or 1), r.get("time") or "", r.get("cat_name") or "综合",
+                        r.get("style_name") or "抽签")
+                    t1l = tk.Label(left, text=t1, bg="#2a1b15", fg="#a9967e", font=("Microsoft YaHei UI", 8))
+                    t1l.pack(anchor="w")
+                    t2 = "%s  ·  %s 第%d签" % (r.get("rank") or "吉签", r.get("deck_name") or "", int(r.get("no") or 0))
+                    t2l = tk.Label(left, text=t2, bg="#2a1b15", fg="#ffd791", font=("KaiTi", 13, "bold"))
+                    t2l.pack(anchor="w", pady=(1, 0))
+                    t3 = str(r.get("name") or "")
+                    t3l = tk.Label(left, text=t3, bg="#2a1b15", fg="#ead9bf", font=("Microsoft YaHei UI", 9))
+                    t3l.pack(anchor="w")
+                    btn = tk.Button(row, text="看解", command=lambda rr=dict(r): self._lot_open_explain(rr),
+                                    bg="#5b3822", fg="#ffe4b0", activebackground="#764b2e", activeforeground="#fff2d4",
+                                    relief="flat", bd=0, padx=11, pady=4, cursor="hand2",
+                                    font=("Microsoft YaHei UI", 9, "bold"))
+                    btn.pack(side="right", padx=10)
+                    drag_widgets.extend([row, left, t1l, t2l, t3l])
+            # 2) 今日许愿
+            wish_head = tk.Frame(inner, bg="#1a110e")
+            wish_head.pack(fill="x", pady=(10, 2))
+            wtitle = tk.Label(wish_head, text="今日许愿", bg="#1a110e", fg="#ffcf86", font=("KaiTi", 13, "bold"))
+            wtitle.pack(side="left")
+            winfo_txt = "已许 %d / %d 次" % (min(wish_used, wish_limit), wish_limit)
+            if wish_used >= wish_limit:
+                winfo_txt += " · 已许满"
+            winfo_lbl = tk.Label(wish_head, text=winfo_txt, bg="#1a110e",
+                                 fg="#d9c5a6" if wish_used < wish_limit else "#cf927c",
+                                 font=("Microsoft YaHei UI", 9))
+            winfo_lbl.pack(side="right")
+            drag_widgets.extend([wish_head, wtitle, winfo_lbl])
+            if not wish_recs:
+                wempty = tk.Label(inner, text="今日还没有许愿 · 点左侧「许愿符」选一张好运符，所许愿望会记在这里。",
+                                  bg="#1a110e", fg="#cbb89b", font=("Microsoft YaHei UI", 9),
+                                  justify="center", pady=8, wraplength=W_T - 64)
+                wempty.pack(fill="x")
+                drag_widgets.append(wempty)
+            else:
+                for w in wish_recs[-10:]:
+                    wrow = tk.Frame(inner, bg="#2a1b15", highlightthickness=1, highlightbackground="#5b442b")
+                    wrow.pack(fill="x", pady=3, padx=1)
+                    wleft = tk.Frame(wrow, bg="#2a1b15")
+                    wleft.pack(side="left", fill="x", expand=True, padx=10, pady=5)
+                    wt1 = "第%d次 · %s" % (int(w.get("nth") or 1), w.get("time") or "")
+                    wt1l = tk.Label(wleft, text=wt1, bg="#2a1b15", fg="#a9967e", font=("Microsoft YaHei UI", 8))
+                    wt1l.pack(anchor="w")
+                    wt2 = "所许愿望：%s" % (str(w.get("text") or ""),)
+                    wt2l = tk.Label(wleft, text=wt2, bg="#2a1b15", fg="#ffd791", font=("KaiTi", 14, "bold"))
+                    wt2l.pack(anchor="w", pady=(1, 0))
+                    drag_widgets.extend([wrow, wleft, wt1l, wt2l])
+
+            def _on_conf(_e=None):
+                try:
+                    cv.configure(scrollregion=cv.bbox("all"))
+                except Exception:
+                    pass
+            inner.bind("<Configure>", _on_conf)
+
+            def _wheel(ev):
+                try:
+                    delta = -1 if getattr(ev, "delta", 0) > 0 else 1
+                    cv.yview_scroll(delta * 2, "units")
+                except Exception:
+                    pass
+            cv.bind("<Enter>", lambda e: cv.bind_all("<MouseWheel>", _wheel))
+            cv.bind("<Leave>", lambda e: cv.unbind_all("<MouseWheel>"))
+
+            foot = tk.Frame(outer, bg="#1a110e")
+            foot.pack(fill="x", pady=(6, 0))
+            hint = tk.Label(foot, text="按住上方可拖动 · 每日 0 点自动重置", bg="#1a110e", fg="#8e7d68",
+                            font=("Microsoft YaHei UI", 8))
+            hint.pack(side="left")
+            close_btn = tk.Button(foot, text="关闭", command=self._lot_close_today, bg="#4c3020", fg="#ffe4b0",
+                                  activebackground="#6b452d", activeforeground="#fff2d4", relief="flat", bd=0,
+                                  padx=16, pady=3, cursor="hand2", font=("Microsoft YaHei UI", 9, "bold"))
+            close_btn.pack(side="right")
+            # 整个今日窗除按钮/记录滚动区外都可拖动；只保留底部「关闭」按钮，不设右上角 ✕
+            self._bind_drag_tree(win, shell)
+            win.update_idletasks()
+            H_T = int(max(320, shell.winfo_reqheight()))
+            vx, vy, vw, vh = virtual_screen_rect(self.root)
+            wx0, wy0 = self._real_win_pos()
+            # 默认在悬浮窗正下方，水平居中
+            px = int(wx0 + (int(self.win_w) - W_T) // 2)
+            px = max(vx + 4, min(vx + vw - W_T - 4, px))
+            py = int(wy0 + int(self.win_h) + 10)
+            if py + H_T > vy + vh - 6:
+                py = max(vy + 6, min(vy + vh - H_T - 6, py))
+            self._lot_today_win = win
+            place_toplevel_exact(win, W_T, H_T, px, py)
+            self._lot_watch_start()
+            self._aux_lift(win)
+            win.deiconify()
+            self._aux_lift(win)
+        except Exception:
+            try:
+                if "win" in locals() and win is not None:
+                    win.destroy()
+            except Exception:
+                pass
+            pass
+
+    def _lot_close_today(self):
+        try:
+            w = getattr(self, "_lot_today_win", None)
+            if w is not None:
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        self._lot_today_win = None
+
+    # ---------- 点窗外收起 ----------
+    def _lot_watch_start(self):
+        try:
+            if not bool(getattr(self, "_lot_watch_active", False)):
+                self._lot_watch_active = True
+                self._lot_watch_prev = None
+                self.root.after(50, self._lot_watch_tick)
+        except Exception:
+            pass
+
+    def _lot_watch_tick(self):
+        try:
+            if not bool(getattr(self, "_lot_watch_active", False)):
+                return
+            # 设置面板打开时不做任何自动收起
+            if getattr(self, "_settings", None) is not None or bool(getattr(self, "modal_open", False)):
+                self._lot_watch_prev = None
+                self.root.after(80, self._lot_watch_tick)
+                return
+            wins = []
+            # V2.4：「今日记录」常驻，不随点外面自动关闭，也不为它单独轮询；这里只监控会自动收起的小窗
+            for attr in ("_lot_stage_win", "_lot_explain_win", "_charm_panel"):
+                w = getattr(self, attr, None)
+                if w is not None:
+                    try:
+                        if w.winfo_exists() and w.state() != "withdrawn":
+                            wins.append(w)
+                    except Exception:
+                        pass
+            if not wins:
+                self._lot_watch_active = False
+                self._lot_watch_prev = None
+                return
+            u = ctypes.windll.user32
+            states = tuple(bool(u.GetAsyncKeyState(vk) & 0x8000) for vk in (0x01, 0x02, 0x04))
+            prev = getattr(self, "_lot_watch_prev", None)
+            self._lot_watch_prev = states
+            if prev is None:
+                prev = states
+            # 每个 tick 都记下鼠标位置：按住后快速拖动时只隔 50ms 位置可能已经离开原弹窗，
+            # 用“按下前一刻”的落点一起判断是否点在弹窗内，避免把拖动误判成点外面。
+            from ctypes import wintypes
+            cur_pt = wintypes.POINT()
+            try:
+                u.GetCursorPos(ctypes.byref(cur_pt))
+                cur_xy = (int(cur_pt.x), int(cur_pt.y))
+            except Exception:
+                cur_xy = (0, 0)
+            prev_xy = getattr(self, "_lot_watch_cursor", None)
+            self._lot_watch_cursor = cur_xy
+            pressed = any(cur and not old for cur, old in zip(states, prev))
+            if pressed:
+                def _inside_popups(px, py):
+                    for w in wins:
+                        try:
+                            x, y = w.winfo_rootx(), w.winfo_rooty()
+                            ww, wh = w.winfo_width(), w.winfo_height()
+                            if x - 2 <= px <= x + ww + 2 and y - 2 <= py <= y + wh + 2:
+                                return True
+                        except Exception:
+                            pass
+                    return False
+                px, py = cur_xy
+                ppx, ppy = prev_xy if prev_xy is not None else cur_xy
+                inside_any = _inside_popups(px, py) or _inside_popups(ppx, ppy)
+                if not inside_any:
+                    # 只要不是点在悬浮主窗或其页签上，就把所有弹窗/抽签内容一起收起
+                    if self._point_in_float_ui(px, py) or self._point_in_float_ui(ppx, ppy):
+                        self.root.after(50, self._lot_watch_tick)
+                        return
+                    try:
+                        self._charm_close_panel(commit=False)
+                    except Exception:
+                        pass
+                    # 「今日事」窗口例外：点外面只收起抽签舞台/解释/许愿符，今日窗一直保留到用户点关闭
+                    keep_today = getattr(self, "_lot_today_win", None) is not None
+                    self._lot_close_all(refresh=True, keep_today=keep_today)
+                    if keep_today:
+                        self._lot_watch_active = False
+                        self._lot_watch_prev = None
+                    return
+            self.root.after(50, self._lot_watch_tick)
+        except Exception:
+            pass
+
+    # ---------- 收起全部（不动左侧页签） ----------
+    def _lot_close_all(self, refresh=False, keep_today=True):
+        """收起抽签舞台、解释小窗与所有动画计时器；keep_today=True（默认）时保留常驻的「今日记录」窗口。"""
+        try:
+            self._lot_watch_active = False
+            self._lot_watch_prev = None
+            self._lot_anim_busy = False
+            self._lot_draw_locked = False
+            self._lot_jiao_rolling = False
+            self._lot_anim_token = int(getattr(self, "_lot_anim_token", 0)) + 1
+            self._lot_flip_token = int(getattr(self, "_lot_flip_token", 0)) + 1
+            self._lot_jiao_token = int(getattr(self, "_lot_jiao_token", 0)) + 1
+            for attr in ("_lot_anim_job", "_lot_flip_job", "_lot_jiao_job"):
+                job = getattr(self, attr, None)
+                if job:
+                    try:
+                        self.root.after_cancel(job)
+                    except Exception:
+                        pass
+                setattr(self, attr, None)
+            for attr in ("_lot_explain_win", "_lot_today_win", "_lot_stage_win"):
+                if keep_today and attr == "_lot_today_win":
+                    continue
+                w = getattr(self, attr, None)
+                if w is not None:
+                    try:
+                        w.destroy()
+                    except Exception:
+                        pass
+                setattr(self, attr, None)
+            self._lot_stage_label = None
+            self._lot_stage_photo = None
+            self._lot_stage_size = None
+            self._lot_stage_mode = None
+            self._lot_stage_rects = []
+            self._lot_stage_style = None
+            self._lot_anim_job = None
+            self._lot_flip_job = None
+            self._lot_jiao_job = None
+            self._lot_shake_geom = None
+            self._lot_jiao_stage_geom = None
+            self._lot_jiao_tries = 0
+            self._lot_jiao_state = None
+            self._lot_draw_geom = None
+            self._lot_draw_active = -1
+            self._lot_draw_locked = False
+            self._lot_three_geom = None
+            self._lot_three_hover = -1
+            self._lot_candidates = []
+            self._lot_selected = None
+            self._lot_picking = False
+            self._lot_picked = False
+            self._lot_recorded = False
+            self._lot_result_meta = None
+            self._lot_result_ready = False
+            self._lot_draw_cat = None
+            try:
+                delattr(self, "_lot_flip_start_angle")
+            except Exception:
+                pass
+        except Exception:
+            pass
+        if refresh:
+            try:
+                self._charm_hover_update()
+                self._charms_sync_visibility()
+                self._charm_sync_tab_only()
+                self._charm_place_tab()
+            except Exception:
+                pass
+
+    def _charm_daily_sync(self):
+        """同步当日许愿记录：跨天自动清零；返回 (今天日期, 记录列表, 已许次数, 每日上限)。"""
+        today = datetime.date.today().isoformat()
+        cfg = self.cfg
+        changed = False
+        if str(cfg.get("charm_daily_date") or "") != today:
+            cfg["charm_daily_date"] = today
+            cfg["charm_wish_records"] = []
+            changed = True
+        recs = cfg.get("charm_wish_records")
+        if not isinstance(recs, list):
+            recs = []
+            cfg["charm_wish_records"] = recs
+            changed = True
+        clean = []
+        for it in recs:
+            if not isinstance(it, dict) or not it.get("text"):
+                continue
+            if str(it.get("date") or "") != today:
+                continue
+            clean.append(it)
+        if len(clean) != len(recs):
+            cfg["charm_wish_records"] = clean
+            changed = True
+        try:
+            limit = max(1, min(10, int(cfg.get("charm_daily_limit", 3) or 3)))
+        except Exception:
+            limit = 3
+        if changed:
+            try:
+                save_config(cfg)
+            except Exception:
+                pass
+        return today, clean, len(clean), limit
+
+    def _charm_record_wish(self, text):
+        """记一次许愿（每选一张符计 1 次）；当天达到上限返回 False，不记录也不贴符。"""
+        try:
+            today, recs, used, limit = self._charm_daily_sync()
+            if used >= limit:
+                return False
+            now = datetime.datetime.now()
+            recs.append({
+                "date": today,
+                "time": now.strftime("%H:%M"),
+                "text": str(text or "").strip()[:8],
+                "nth": used + 1,
+                "ts": now.timestamp(),
+            })
+            self.cfg["charm_wish_records"] = recs
+            save_config(self.cfg)
+            return True
+        except Exception:
+            return False
+
+    def _charm_status_text(self):
+        try:
+            today, recs, used, limit = self._charm_daily_sync()
+            if used >= limit:
+                return "今日许愿已满 %d / %d 次" % (used, limit)
+            return "今日第 %d 次 / 共 %d 次 · 点一张符许愿" % (used + 1, limit)
+        except Exception:
+            return "点一张符许愿"
 
     def _charm_open_panel(self):
         """点「许愿符」：在悬浮窗左边浮出 3 张符（弹窗背景透明，只露出 3 张符和下方「再次许愿」按钮）。"""
@@ -9558,6 +18405,15 @@ class ArtApp:
             if bool(getattr(self, "hidden", False)) or bool(getattr(self, "overlay_active", False)):
                 return
             self._charm_close_panel()
+            # 左侧三个页签互斥：点「许愿符」时把抽签舞台/解释/今日事一并收起
+            try:
+                self._lot_close_all()
+            except Exception:
+                pass
+            _today, _recs, _used, _limit = self._charm_daily_sync()
+            if _used >= _limit:
+                self.toast("今日许愿次数已用完（%d / %d 次），明天 0 点后再来吧" % (_used, _limit), 2400)
+                return
             m = self._charm_metrics()
             # 弹窗开着时挂件保持显示，方便再次点击关闭弹窗
             self._charm_tab_visible = True
@@ -9567,7 +18423,8 @@ class ArtApp:
             random.shuffle(pool)
             chosen = pool[:3]
             bg = CHARM_KEY_BG
-            win = tk.Toplevel(self.root)
+            win = self._new_aux()
+            win.withdraw()
             win.overrideredirect(True)
             win.configure(bg=bg)
             try:
@@ -9578,7 +18435,19 @@ class ArtApp:
             outer = tk.Frame(win, bg=bg, highlightthickness=0, bd=0, padx=max(2, int(round(4 * m["scale"]))), pady=max(1, int(round(2 * m["scale"]))))
             outer.pack()
             row = tk.Frame(outer, bg=bg, highlightthickness=0, bd=0)
+            # 顶部每日许愿次数小牌（与抽签结果下方小牌同一套深漆金边质感）
+            status_wrap = tk.Frame(outer, bg="#2a1c0c", highlightthickness=1, highlightbackground="#8a6a35",
+                                   padx=max(8, int(round(12 * m["scale"]))), pady=max(2, int(round(3 * m["scale"]))))
+            status_wrap.pack(pady=(max(1, int(round(2 * m["scale"]))), max(4, int(round(7 * m["scale"])))))
+            self._charm_status_lbl = tk.Label(status_wrap, text=self._charm_status_text(), bg="#2a1c0c", fg="#ffe2a6",
+                                              font=("Microsoft YaHei UI", 9 if m["scale"] >= 0.75 else 8, "bold"))
+            self._charm_status_lbl.pack()
+            for _dw in (win, outer, row, status_wrap, self._charm_status_lbl):
+                self._bind_drag(win, _dw)
             row.pack()
+            # 整个许愿符弹窗可自由拖动
+            for _dw in (win, outer, row):
+                self._bind_drag(win, _dw)
             self._charm_candidates = []
             pad_x = max(3, int(round(6 * m["scale"])))
             for i, text in enumerate(chosen):
@@ -9590,7 +18459,7 @@ class ArtApp:
                 cand = {"text": text, "frame": holder, "img": img_l, "picked": False}
                 self._charm_candidates.append(cand)
                 for w in (holder, img_l):
-                    w.bind("<Button-1>", lambda e, idx=i: self._charm_pick(idx))
+                    self._bind_drag(win, w, on_click=lambda e, idx=i: self._charm_pick(idx))
                     w.bind("<Button-3>", lambda e: self._charm_close_panel())
                     w.bind("<Enter>", lambda e, idx=i: self._charm_hover_cand(idx, True))
                     w.bind("<Leave>", lambda e, idx=i: self._charm_hover_cand(idx, False))
@@ -9603,7 +18472,7 @@ class ArtApp:
                              font=("Microsoft YaHei UI", 9 if m["scale"] >= 0.75 else 8, "bold"), cursor="hand2")
             btn_l.pack()
             for w in (btn, btn_l):
-                w.bind("<Button-1>", lambda e: self._charm_reroll())
+                self._bind_drag(win, w, on_click=lambda e: self._charm_reroll())
                 w.bind("<Enter>", lambda e: self._charm_btn_hover(True))
                 w.bind("<Leave>", lambda e: self._charm_btn_hover(False))
             self._charm_reroll_btn = (btn, btn_l)
@@ -9621,6 +18490,8 @@ class ArtApp:
             y = int(wy0 + (self.win_h - ph) // 2)
             y = max(vy + 4, min(vy + vh - ph - 4, y))
             place_toplevel_exact(win, pw, ph, x, y)
+            self._aux_lift(win)
+            win.deiconify()
             self._aux_lift(win)
             self._charm_watch_prev = None
             self._charm_panel_watch_active = True
@@ -9663,6 +18534,8 @@ class ArtApp:
                 cand["img"].configure(image=self._charm_photo(text, m["card_w"], m["card_h"], 0.0, keyed=True))
             if self._charm_panel is not None:
                 try:
+                    if getattr(self, "_charm_status_lbl", None) is not None:
+                        self._charm_status_lbl.configure(text=self._charm_status_text())
                     self._aux_lift(self._charm_panel)
                 except Exception:
                     pass
@@ -9691,11 +18564,25 @@ class ArtApp:
             cand = self._charm_candidates[idx]
             if cand.get("picked"):
                 return
+            _today, _recs, _used, _limit = self._charm_daily_sync()
+            if _used >= _limit:
+                self.toast("今日许愿次数已用完（%d / %d 次），明天 0 点后再来吧" % (_used, _limit), 2200)
+                return
+            if not self._charm_record_wish(str(cand["text"])):
+                self.toast("今日许愿次数已用完，明天 0 点后再来吧", 2200)
+                return
             cand["picked"] = True
             cand["img"].configure(image=self._charm_dim_photo(cand["text"]))
             self._charm_attach(str(cand["text"]))
             cand["attached"] = True
-            if all(c.get("picked") for c in self._charm_candidates):
+            try:
+                if getattr(self, "_charm_status_lbl", None) is not None:
+                    self._charm_status_lbl.configure(text=self._charm_status_text())
+            except Exception:
+                pass
+            _today, _recs, _used, _limit = self._charm_daily_sync()
+            # 今日次数用完，或这一轮 3 张都点过了：收掉弹窗（已选的符已经贴在窗下）
+            if _used >= _limit or all(c.get("picked") for c in self._charm_candidates):
                 try:
                     if getattr(self, "_charm_auto_close_job", None):
                         self.root.after_cancel(self._charm_auto_close_job)
@@ -9850,7 +18737,7 @@ class ArtApp:
                     self._charm_fly.destroy()
             except Exception:
                 pass
-            fly = tk.Toplevel(self.root)
+            fly = self._new_aux()
             fly.overrideredirect(True)
             fly.configure(bg=CHARM_KEY_BG)
             try:
@@ -9881,6 +18768,8 @@ class ArtApp:
                     lab.configure(image=ph)
                     lab.image = ph
                     fly.geometry(f"{im.size[0]}x{im.size[1]}+{int(cx - im.size[0] / 2)}+{int(cy - im.size[1] / 2)}")
+                    if fly.state() == "withdrawn":
+                        fly.deiconify()
                     self._aux_lift(fly)
                     if step < steps:
                         self.root.after(17, lambda: frame(step + 1))
@@ -9915,7 +18804,7 @@ class ArtApp:
             # 悬浮窗下面最多只贴 3 张；超过 3 张时顶掉最早贴上的那张
             while len(self._charm_attached) >= CHARM_MAX:
                 self._charm_detach_index(0)
-            win = tk.Toplevel(self.root)
+            win = self._new_aux()
             win.overrideredirect(True)
             win.configure(bg=CHARM_KEY_BG)
             try:
@@ -10127,13 +19016,16 @@ class ArtApp:
     def _charms_sync_visibility(self):
         """统一同步显示状态：挂件只在悬停时显示；已贴上的符默认常显（可用设置关闭）；大屏特效/托盘隐藏时全部收起。"""
         try:
-            on = bool(getattr(self, "_charm_enabled", False))
-            ctx = (on and not bool(getattr(self, "hidden", False))
+            charm_on = bool(getattr(self, "_charm_enabled", False))
+            lot_on = bool(getattr(self, "_lot_enabled", False))
+            ctx = ((charm_on or lot_on) and not bool(getattr(self, "hidden", False))
                    and not bool(getattr(self, "overlay_active", False))
                    and not bool(getattr(self, "_context_menu_open", False)))
-            tab_show = (ctx and bool(getattr(self, "_charm_tab_visible", False))
-                        and not bool(getattr(self, "_charm_tab_hidden", False)))
-            att_show = ctx and bool(self.cfg.get("charm_attached_show", True))
+            tab_show_common = (ctx and bool(getattr(self, "_charm_tab_visible", False))
+                               and not bool(getattr(self, "_charm_tab_hidden", False)))
+            tab_show = tab_show_common and charm_on
+            lot_tab_show = tab_show_common and lot_on
+            att_show = ctx and charm_on and bool(self.cfg.get("charm_attached_show", True))
             def sync(win, show):
                 if win is None:
                     return
@@ -10146,32 +19038,55 @@ class ArtApp:
                 except Exception:
                     pass
             sync(getattr(self, "_charm_tab_win", None), tab_show)
+            sync(getattr(self, "_lot_tab_win", None), lot_tab_show)
+            sync(getattr(self, "_lot_today_tab_win", None), lot_tab_show)
             for e in (getattr(self, "_charm_attached", None) or []):
                 sync(e.get("win"), att_show)
-            sync(getattr(self, "_charm_fly", None), ctx)
+            sync(getattr(self, "_charm_fly", None), ctx and charm_on)
+            # 抽签的签筒/签背/翻面结果/解释小窗：主窗隐藏、特效遮挡、或关闭抽签时全部收起
+            if not (ctx and lot_on and not bool(getattr(self, "_charm_tab_hidden", False))):
+                self._lot_close_all(keep_today=bool(ctx))
             if not ctx:
                 self._charm_tab_visible = False
                 self._charm_tab_hover = False
+                self._lot_tab_hover = False
+                self._lot_today_hover = False
                 self._charm_close_panel()
                 self._charm_hide_tip()
-            elif not tab_show:
+            elif not tab_show_common:
                 self._charm_hide_tip()
         except Exception:
             pass
 
     def _charms_apply_enabled(self):
-        on = bool(self.cfg.get("charm_enabled", True))
-        self._charm_enabled = on
-        if not on:
-            self._charm_tab_visible = False
+        charm_on = bool(self.cfg.get("charm_enabled", True))
+        lot_on = bool(self.cfg.get("lot_enabled", True))
+        self._charm_enabled = charm_on
+        self._lot_enabled = lot_on
+        new_style = normalize_lot_style(self.cfg.get("lot_style"))
+        new_decks = tuple(normalize_lot_decks(self.cfg.get("lot_decks")))
+        if (new_style != getattr(self, "_lot_style_cur", None)
+                or new_decks != getattr(self, "_lot_decks_cur", None)):
+            self._lot_style_cur = new_style
+            self._lot_decks_cur = new_decks
+            self._lot_close_all()
+        if not charm_on:
+            self._charm_tab_visible = False if not lot_on else self._charm_tab_visible
             self._charm_tab_hover = False
             self._charm_close_panel()
             self._charm_hide_tip()
+        if not lot_on:
+            self._lot_tab_hover = False
+            self._lot_today_hover = False
+            self._lot_close_all(keep_today=False)
+            if not charm_on:
+                self._charm_tab_visible = False
         try:
             self._charms_sync_visibility()
-            if on:
+            if charm_on or lot_on:
                 self._charm_hover_update()
                 self._charms_sync_visibility()
+                self._charm_sync_tab_only()
                 self._charm_place_tab(force=True)
                 self._charm_reflow()
         except Exception:
@@ -10187,9 +19102,19 @@ class ArtApp:
         self._charms_apply_enabled()
         self.toast("左侧「许愿符」挂件：已显示" if val else "左侧「许愿符」挂件：已隐藏（可在设置里重新打开）", 1700)
 
+    def _toggle_lot(self):
+        try:
+            val = bool(self._menu_lot_var.get())
+        except Exception:
+            val = not bool(self.cfg.get("lot_enabled", True))
+        self.cfg["lot_enabled"] = val
+        save_config(self.cfg)
+        self._charms_apply_enabled()
+        self.toast("左侧「抽签」挂件：已显示" if val else "左侧「抽签」挂件：已隐藏（可在设置里重新打开）", 1700)
+
     def _charms_housekeeping_loop(self):
         try:
-            if bool(getattr(self, "_charm_enabled", False)):
+            if bool(getattr(self, "_charm_enabled", False)) or bool(getattr(self, "_lot_enabled", False)):
                 was_visible = bool(getattr(self, "_charm_tab_visible", False))
                 self._charm_hover_update()
                 self._charms_sync_visibility()
@@ -10226,7 +19151,7 @@ class ArtApp:
                 self.bar.destroy()
         except Exception:
             pass
-        self.bar_win = tk.Toplevel(self.root)
+        self.bar_win = self._new_aux()
         self.bar_win.overrideredirect(True)
         self.bar_win.configure(bg="#161616")
         try:
@@ -10239,6 +19164,7 @@ class ArtApp:
         self.bar.pack()
         self._action_btns = {}
         self.bar_visible = False
+        self._bar_left_at = None
         self._bar_rect = (0, 0, 0, 0)
         self.bar_win.update_idletasks()
         self.bar_win.bind("<Enter>", lambda e: setattr(self, "_bar_hover", True))
@@ -10247,8 +19173,12 @@ class ArtApp:
             if getattr(self, "_pin_img_off", None) is None:
                 self._pin_img_off = ImageTk.PhotoImage(make_pin_icon((168, 168, 168, 255)))
                 self._pin_img_on = ImageTk.PhotoImage(make_pin_icon((255, 209, 102, 255)))
+            if getattr(self, "_chev_left_img", None) is None:
+                self._chev_left_img = ImageTk.PhotoImage(make_chevron_icon("left", (234, 234, 234, 255)))
+                self._chev_right_img = ImageTk.PhotoImage(make_chevron_icon("right", (234, 234, 234, 255)))
         except Exception:
             self._pin_img_off = self._pin_img_on = None
+            self._chev_left_img = self._chev_right_img = None
         defs = {
             "prev": (lambda: self.prev_image(announce=True), {}),
             "pause": (self.toggle_pause, {}),
@@ -10258,18 +19188,27 @@ class ArtApp:
             "pin": (self.toggle_pin, {}),
             "wallpaper": (self.set_wallpaper, {"fg": "#ffd77a"}),
             "lock": (self.toggle_lock, {}),
-            "hide": (self.hide_window, {}),
             "text": (self.toggle_hover_text, {}),
+            "collect": (self.collect_current, {"fg": "#ffd77a"}),
             "settings": (self.open_settings, {}),
+            "hide": (self.hide_window, {}),
             "close": (self.quit, {"fg": "#ff9f9f"}),
         }
-        for key, display_name, short in TOOLBAR_ACTIONS:
-            if key not in self.cfg.get("toolbar_actions", DEFAULT_ACTIONS):
+        action_set = set(self.cfg.get("toolbar_actions", DEFAULT_ACTIONS))
+        action_map = {k: (dn, sh) for k, dn, sh in TOOLBAR_ACTIONS}
+        for key in normalize_toolbar_order(self.cfg.get("toolbar_order")):
+            if key not in action_set or key not in defs or key not in action_map:
                 continue
+            display_name, short = action_map[key]
             cmd, kw = defs[key]
             if key == "topmost":
                 kw = dict(kw, image=self._pin_img_off)
-            btn = FlatButton(self.bar, short, cmd, **kw)
+            elif key == "prev" and getattr(self, "_chev_left_img", None) is not None:
+                kw = dict(kw, image=self._chev_left_img)
+            elif key == "next" and getattr(self, "_chev_right_img", None) is not None:
+                kw = dict(kw, image=self._chev_right_img)
+            btn_text = "" if (key in ("prev", "next") and getattr(self, "_chev_left_img", None) is not None) else short
+            btn = FlatButton(self.bar, btn_text, cmd, **kw)
             self._action_btns[key] = btn
         self._reflow_toolbar()
         self.update_toolbar_labels()
@@ -10505,8 +19444,9 @@ class ArtApp:
         if self._press is None:
             self._set_cursor(None)
         try:
-            # 给鼠标从画框挪到左侧许愿符留一小段缓冲时间，离开画框后很快自动隐藏
-            self._charm_hover_grace_until = time.time() + 0.30
+            # 给鼠标从画框挪到左侧页签留一小段缓冲；离开后约 90ms 复核，左侧图标随即消失
+            self._charm_hover_grace_until = time.time() + 0.08
+            self._charm_schedule_hover_check(90)
         except Exception:
             pass
 
@@ -10655,7 +19595,7 @@ class ArtApp:
         if not press:
             return
         if mode in ("pending", "locked") and time.time() - press[6] < 1.2:
-            # 单击可设为壁纸（按设置） / 双击隐藏或显示左侧许愿符 / 连续三击上香祈福
+            # 单击隐藏/显示左侧挂件（许愿符 / 抽签 / 今日事）；双击触发上香祈福
             self._handle_wallpaper_click()
         elif mode == "move":
             self.save_geometry()
@@ -10674,7 +19614,7 @@ class ArtApp:
             self._live_resize_render(force=True)
 
     def _handle_wallpaper_click(self):
-        """壁纸点击手势识别：1 次按设置设壁纸，2 次隐藏/显示左侧许愿符，3 次触发上香祈福。"""
+        """壁纸点击手势识别：单击隐藏/显示左侧挂件，双击触发上香祈福。"""
         try:
             now = time.time()
             if now - float(getattr(self, "_click_seq_last", 0.0)) > 0.72:
@@ -10689,41 +19629,59 @@ class ArtApp:
             self._click_seq_job = None
             cnt = self._click_seq_count
             if cnt <= 1:
-                if bool(self.cfg.get("click_to_wallpaper", False)):
-                    self._click_seq_job = self.root.after(340, self._single_click_wallpaper)
-            elif cnt == 2:
-                # 先等一小会儿，确认不是连续第三击（三击要上香，不能顺手把许愿符藏了）
-                self._click_seq_job = self.root.after(340, self._double_click_wallpaper)
+                # 先等一小会儿，确认不是双击（双击要上香，不能顺手把左侧藏了）
+                self._click_seq_job = self.root.after(340, self._single_click_wallpaper)
             else:
                 self._click_seq_count = 0
                 self._click_seq_last = 0.0
-                self._click_seq_job = None
                 self._play_incense_ritual()
         except Exception:
             pass
 
     def _single_click_wallpaper(self):
         self._click_seq_job = None
-        if bool(self.cfg.get("click_to_wallpaper", False)):
-            self.set_wallpaper()
+        # 新规则：单击 = 隐藏/显示左侧的许愿符、抽签、今日事
+        self._toggle_charm_tab_by_click()
 
     def _double_click_wallpaper(self):
         self._click_seq_job = None
-        self._toggle_charm_tab_by_click()
+        self._play_incense_ritual()
 
     def _on_menu(self, e):
-        m = tk.Menu(self.root, tearoff=0, font=("Microsoft YaHei UI", 9))
-        # 右键顶部直接换自定义图片 1–5（名称来自设置，例如「关公」）
+        # 右键菜单：暖米白底 + 朱砂橙高亮的现代浅色配色，不再是 Windows 老式灰底
+        menu_style = dict(
+            tearoff=0, font=("Microsoft YaHei UI", 10),
+            bg="#fbf6ee", fg="#3d2b20",
+            activebackground="#b85c36", activeforeground="#fffaf3",
+            disabledforeground="#b3a696", selectcolor="#b85c36",
+            relief="flat", bd=0, activeborderwidth=0,
+        )
+        m = tk.Menu(self.root, **menu_style)
+        # 「设置」置顶并整行高亮，第一眼就能看到
+        m.add_command(
+            label="⚙  设置…", command=self.open_settings,
+            background="#9a4428", foreground="#fff3d6",
+            activebackground="#bd5b33", activeforeground="#ffffff",
+            font=("Microsoft YaHei UI", 10, "bold"),
+        )
+        m.add_separator()
+        # 右键顶部直接换自定义图片：只列出设置里勾选「右键显示」的项（默认前 5 张）
+        visible_slots = []
         for i, s in enumerate(normalize_custom_slots(self.cfg.get("custom_slots"))):
+            if not bool(s.get("show", i < CUSTOM_SLOT_DEFAULT_SHOW)):
+                continue
+            visible_slots.append((i, s))
+        for i, s in visible_slots:
             nm = (s.get("name") or "").strip() or f"图片{i+1}"
             p = s.get("path") or ""
             if p and os.path.isfile(p):
                 m.add_command(label=f"{i+1}. {nm}", command=lambda idx=i: self.apply_custom_slot(idx))
             else:
                 m.add_command(label=f"{i+1}. {nm}（未设置，去设置里选图）", state="disabled")
-        m.add_separator()
+        if visible_slots:
+            m.add_separator()
         # 4 张现代霸气关公：每张一套自己的大屏特效（自己的抠像 + 自己的刀光动作/配色/音效）
-        gm = tk.Menu(m, tearoff=0, font=("Microsoft YaHei UI", 9))
+        gm = tk.Menu(m, **menu_style)
         for g in GUANYU_SHOWS:
             gm.add_command(
                 label=f"{g['idx']}. {g['title']} · {g['sub'].split(' · ')[-1]}（{g['slash']}）",
@@ -10731,9 +19689,7 @@ class ArtApp:
         m.add_cascade(label="⚔ 霸气关公 · 10 款专属大屏特效", menu=gm)
         self._menu_guanyu = gm
         m.add_separator()
-        click_on = bool(self.cfg.get("click_to_wallpaper", False))
-        m.add_command(label="设为桌面壁纸" + ("  （或单击图片）" if click_on else "  （右键菜单）"),
-                      command=self.set_wallpaper)
+        m.add_command(label="设为桌面壁纸", command=self.set_wallpaper)
         m.add_separator()
         m.add_command(label="下一张", command=lambda: self.next_image(announce=True))
         m.add_command(label="上一张", command=lambda: self.prev_image(announce=True))
@@ -10742,7 +19698,7 @@ class ArtApp:
                       command=self.toggle_pin)
         m.add_separator()
         self._menu_frame_var = tk.StringVar(value=self._current_frame())
-        fm = tk.Menu(m, tearoff=0, font=("Microsoft YaHei UI", 9))
+        fm = tk.Menu(m, **menu_style)
         for key, name in FRAME_META:
             fm.add_radiobutton(label=name, variable=self._menu_frame_var, value=key,
                                command=lambda k=key: self.set_frame(k))
@@ -10750,7 +19706,7 @@ class ArtApp:
         # 快速选择要播放的文件夹 / 图源
         srcs = list_sources(self.cfg)
         self._menu_source_var = tk.StringVar(value=self.cfg.get("active_source", "all"))
-        sm = tk.Menu(m, tearoff=0, font=("Microsoft YaHei UI", 9))
+        sm = tk.Menu(m, **menu_style)
         sm.add_radiobutton(label="全部已启用图源（混合轮播）", value="all", variable=self._menu_source_var,
                            command=lambda: self.set_active_source("all"))
         if srcs:
@@ -10782,20 +19738,20 @@ class ArtApp:
         m.add_checkbutton(label="左侧「许愿符」好运挂件（点击许愿得 3 张符，可贴在画框下方）",
                           variable=self._menu_charm_var,
                           command=self._toggle_charm)
+        self._menu_lot_var = tk.BooleanVar(value=bool(self.cfg.get("lot_enabled", True)))
+        m.add_checkbutton(label="左侧「抽签」挂件（点击摇签，抽今日灵签与解释）",
+                          variable=self._menu_lot_var,
+                          command=self._toggle_lot)
         self._menu_lock_var = tk.BooleanVar(value=bool(self.cfg.get("locked", False)))
         m.add_checkbutton(label="固定窗口位置（锁定后拖不动）", variable=self._menu_lock_var,
                           command=self.toggle_lock)
         self._menu_hover_text_var = tk.BooleanVar(value=bool(self.cfg.get("hover_show_label", False)))
         m.add_checkbutton(label="悬停时显示文字介绍", variable=self._menu_hover_text_var,
                           command=self.toggle_hover_text)
-        self._menu_click_var = tk.BooleanVar(value=click_on)
-        m.add_checkbutton(label="单击图片直接设为壁纸", variable=self._menu_click_var,
-                          command=self._toggle_click_wallpaper)
         m.add_separator()
         m.add_command(label="收藏这张到收藏夹", command=self.collect_current)
         m.add_command(label="消失到任务栏（点任务栏小图标唤回）", command=self.hide_window)
         m.add_separator()
-        m.add_command(label="设置…", command=self.open_settings)
         m.add_command(label="打开收藏夹", command=lambda: self._safe_open(FAV_DIR))
         m.add_separator()
         m.add_command(label=f"关于{APP_NAME}", command=self.show_about)
@@ -10861,7 +19817,7 @@ class ArtApp:
         self.toast("右键换图全屏特效：已开启" if val else "右键换图全屏特效：已关闭（只直接换图）", 1600)
 
     def apply_custom_slot(self, idx):
-        """右键菜单 1–5：立刻把自定义图片换成当前画面并定格；按设置播放全屏弹出特效与音效。"""
+        """右键菜单自定义图片：立刻把自定义图片换成当前画面并定格；按设置播放全屏弹出特效与音效。"""
         slots = normalize_custom_slots(self.cfg.get("custom_slots"))
         if idx < 0 or idx >= len(slots):
             return
@@ -10968,7 +19924,7 @@ class ArtApp:
                 f"关于 {APP_NAME} {VERSION_TAG}",
                 f"{APP_NAME} {VERSION_TAG}\n\n"
                 f"{CREDIT_LINE}\n\n"
-                "桌面悬浮画廊小工具：自动轮播图片、单击设为壁纸、右键换图与大屏特效。",
+                "桌面悬浮画廊小工具：自动轮播图片、右键换图与大屏特效。",
                 parent=self.root)
         except Exception:
             pass
@@ -11124,6 +20080,7 @@ class ArtApp:
             return
         if not self.bar_visible:
             self.bar_visible = True
+            self._bar_left_at = None
             self._place_bar()
             try:
                 self.bar_win.deiconify()
@@ -11139,6 +20096,7 @@ class ArtApp:
         if self.bar_visible or getattr(self, "bar_win", None) is not None:
             self.bar_visible = False
             self._bar_rect = (0, 0, 0, 0)
+            self._bar_left_at = None
             try:
                 if getattr(self, "bar_win", None) is not None:
                     self.bar_win.withdraw()
@@ -11190,14 +20148,30 @@ class ArtApp:
             new_cfg["manual_current"] = None
         self.cfg = new_cfg
         save_config(self.cfg)
-        self.win_w = int(new_cfg["width"])
-        self.win_h = int(new_cfg["height"])
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        vx, vy, vw, vh = virtual_screen_rect(self.root)
-        self.wx = max(vx, min(max(vx, vx + vw - self.win_w), self.wx))
-        self.wy = max(vy, min(max(vy, vy + vh - self.win_h - 40), self.wy))
-        self.canvas.config(width=self.win_w, height=self.win_h)
-        self.root.geometry(f"{self.win_w}x{self.win_h}+{self.wx}+{self.wy}")
+        same_base_size = (int(new_cfg["width"]) == int(old_cfg.get("width", 0))
+                          and int(new_cfg["height"]) == int(old_cfg.get("height", 0)))
+        keep_ratio_guard = (same_base_size and bool(new_cfg.get("auto_ratio", True))
+                            and bool(old_cfg.get("auto_ratio", True))
+                            and getattr(self, "win_w", 0) > 0 and getattr(self, "win_h", 0) > 0)
+        if keep_ratio_guard:
+            # 只改设置、没改窗口基准尺寸：保留当前按图片比例算好的实际窗口尺寸与位置，
+            # 不再先套用基准宽高再被 auto_ratio 以右下角为锚点回缩，避免“保存/应用后窗口跳位”。
+            try:
+                rx, ry = self._real_win_pos()
+                self.wx, self.wy = int(rx), int(ry)
+            except Exception:
+                pass
+            self.canvas.config(width=self.win_w, height=self.win_h)
+            self.root.geometry(f"{self.win_w}x{self.win_h}+{self.wx}+{self.wy}")
+        else:
+            self.win_w = int(new_cfg["width"])
+            self.win_h = int(new_cfg["height"])
+            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            vx, vy, vw, vh = virtual_screen_rect(self.root)
+            self.wx = max(vx, min(max(vx, vx + vw - self.win_w), self.wx))
+            self.wy = max(vy, min(max(vy, vy + vh - self.win_h - 40), self.wy))
+            self.canvas.config(width=self.win_w, height=self.win_h)
+            self.root.geometry(f"{self.win_w}x{self.win_h}+{self.wx}+{self.wy}")
         self.root.attributes("-alpha", float(new_cfg.get("opacity", 0.97)))
         set_frame_glow(bool(new_cfg.get("frame_glow", True)))
         if new_cfg.get("active_source", "all") not in [k for k, _ in list_sources(new_cfg)]:
@@ -11270,7 +20244,8 @@ class ArtApp:
                 pass
             self._apply_topmost()
             # 悬停快捷按钮栏
-            if list(old.get("toolbar_actions", [])) != list(self.cfg.get("toolbar_actions", [])):
+            if (list(old.get("toolbar_actions", [])) != list(self.cfg.get("toolbar_actions", []))
+                    or normalize_toolbar_order(old.get("toolbar_order")) != normalize_toolbar_order(self.cfg.get("toolbar_order"))):
                 self.bar_visible = False
                 self._build_toolbar()
             if not self.cfg.get("hover_toolbar", True) and self.bar_visible:
@@ -11432,12 +20407,22 @@ class ArtApp:
                 want_bar = ((inside or inside_bar) and bool(self.cfg.get("hover_toolbar", True))
                             and bool(self._action_btns) and not self.modal_open
                             and not getattr(self, "overlay_active", False))
-                if want_bar and not self.bar_visible and self._mode is None:
-                    self.show_bar()
-                elif not want_bar and self.bar_visible and self._mode is None:
-                    self.hide_bar()
-                elif self.bar_visible:
-                    self._place_bar()
+                if want_bar:
+                    self._bar_left_at = None
+                    if not self.bar_visible and self._mode is None:
+                        self.show_bar()
+                    elif self.bar_visible:
+                        self._place_bar()
+                elif self.bar_visible and self._mode is None:
+                    # 鼠标离开悬浮窗/按钮栏后不立刻消失，留 0.5 秒缓冲，方便把鼠标移上去点按钮
+                    if self.modal_open or getattr(self, "overlay_active", False):
+                        self.hide_bar()
+                    else:
+                        left_at = getattr(self, "_bar_left_at", None)
+                        if left_at is None:
+                            self._bar_left_at = time.time()
+                        elif time.time() - float(left_at) >= 0.5:
+                            self.hide_bar()
             # 来源信息条：几秒后自动消失；鼠标移开画框 / 悬停栏 / 信息条就立刻消失
             if getattr(self, "_info_visible", False):
                 now_t = time.time()

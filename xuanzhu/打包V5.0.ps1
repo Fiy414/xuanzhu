@@ -61,6 +61,7 @@ try {
     # 1) 收集 PyInstaller 需要打包的 assets
     $dataFiles = @("icon.png", "icon.ico", "guanyu_cutout.png", "sfx_guanyu_show.wav",
         "ritual_hands.png", "ritual_censer.png", "sfx_incense_ritual.wav",
+        "sfx_lot_shake.wav", "sfx_lot_pick.wav", "sfx_lot_reveal.wav",
         "LICENSE.txt", "NOTICE.txt")
     foreach ($i in 1..10) {
         $dataFiles += (Get-ChildItem -LiteralPath $assets -Filter ("guanyu_{0:00}_*.png" -f $i) | Select-Object -First 1).Name
@@ -79,11 +80,17 @@ try {
     $argsList = @(
         "-m", "PyInstaller", "--noconfirm", "--onefile", "--windowed",
         "--name", "很玄很灵的小挂件", "--icon", (Join-Path $assets "icon.ico"),
-        "--hidden-import", "pystray._win32", "--collect-submodules", "pystray"
+        "--hidden-import", "pystray._win32", "--collect-submodules", "pystray",
+        "--exclude-module", "numpy"
     )
     foreach ($f in $dataFiles) {
         $argsList += "--add-data"
         $argsList += ("{0};assets" -f (Join-Path $assets $f))
+    }
+    $anim01Frames = Join-Path $assets "anim01_frames"
+    if (Test-Path -LiteralPath $anim01Frames) {
+        $argsList += "--add-data"
+        $argsList += ("{0};assets\anim01_frames" -f $anim01Frames)
     }
     $argsList += @(
         "--distpath", $tmpDist,
