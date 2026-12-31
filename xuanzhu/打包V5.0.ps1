@@ -59,17 +59,18 @@ New-Item -ItemType Directory -Path $tmpRoot, $tmpDist, $tmpWork, $tmpSpec -Force
 
 try {
     # 1) 收集 PyInstaller 需要打包的 assets
-    $dataFiles = @("icon.png", "icon.ico", "guanyu_cutout.png", "sfx_guanyu_show.wav",
+    $dataFiles = @("icon.png", "icon.ico", "guanyu_cutout.webp", "sfx_guanyu_show.wav",
         "ritual_hands.png", "ritual_censer.png", "sfx_incense_ritual.wav",
         "sfx_lot_shake.wav", "sfx_lot_pick.wav", "sfx_lot_reveal.wav",
         "LICENSE.txt", "NOTICE.txt")
     foreach ($i in 1..10) {
-        $dataFiles += (Get-ChildItem -LiteralPath $assets -Filter ("guanyu_{0:00}_*.png" -f $i) | Select-Object -First 1).Name
+        $dataFiles += (Get-ChildItem -LiteralPath $assets -Filter ("guanyu_{0:00}_*.webp" -f $i) | Select-Object -First 1).Name
     }
     foreach ($i in 1..10) {
         $dataFiles += (Get-ChildItem -LiteralPath $assets -Filter ("sfx_guanyu_{0:00}_*.wav" -f $i) | Select-Object -First 1).Name
     }
-    foreach ($i in 1..10) {
+    # 01《金龙破云》用 anim01_frames 逐帧 WebP；anim_01_jinlong.png 是旧回退图，不再打进包里（省 3.4MB）
+    foreach ($i in 2..10) {
         $dataFiles += (Get-ChildItem -LiteralPath $assets -Filter ("anim_{0:00}_*.png" -f $i) | Select-Object -First 1).Name
     }
     foreach ($i in 1..10) {
@@ -167,7 +168,13 @@ try {
     if (Test-Path -LiteralPath $previewDir) {
         $destPreview = Join-Path $releaseDir "效果图"
         New-Item -ItemType Directory -Path $destPreview -Force | Out-Null
-        Copy-Item -Path (Join-Path $previewDir "*") -Destination $destPreview -Recurse -Force
+        # 瘦身：只带 README 实际展示的当前版本与上一正式版效果图，旧迭代/待确认素材不进发布包
+        foreach ($sub in @("V2.0", "V$Version")) {
+            $srcSub = Join-Path $previewDir $sub
+            if (Test-Path -LiteralPath $srcSub) {
+                Copy-Item -LiteralPath $srcSub -Destination (Join-Path $destPreview $sub) -Recurse -Force
+            }
+        }
     }
     $repoHint = if ($Repo) { $Repo } else { "你的GitHub用户名/仓库名" }
     $steps = @"

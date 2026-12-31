@@ -45,7 +45,7 @@ CREATOR = "Fiy"                      # 创作者署名，仅在设置页底部�
 FEEDBACK_QQ = "10624736"
 FEEDBACK_LINE = f"更多反馈联系QQ {FEEDBACK_QQ}"
 CREDIT_LINE = f"创作者：{CREATOR} · {FEEDBACK_LINE}"
-VERSION = "2.0"
+VERSION = "2.1"
 VERSION_TAG = f"V{VERSION}"
 APP_TITLE_FULL = f"{APP_TITLE} {VERSION_TAG}"
 
@@ -710,70 +710,70 @@ GUANYU_SHOWS = [
     {
         "idx": 1, "style": "jinlong", "title": "金龙破云", "sub": "金龙咆哮 · 万道金光",
         "image": "霸气关公_01_金龙破云.jpg",
-        "cutout": "guanyu_01_jinlong.png",
+        "cutout": "guanyu_01_jinlong.webp",
         "sfx": "sfx_guanyu_01_jinlong.wav",
         "slash": "右上起刀，金色刀光斜斩到左下",
     },
     {
         "idx": 2, "style": "qinglong", "title": "青龙惊雷", "sub": "青龙惊雷 · 雷霆电弧",
         "image": "霸气关公_02_青龙惊雷.jpg",
-        "cutout": "guanyu_02_qinglong.png",
+        "cutout": "guanyu_02_qinglong.webp",
         "sfx": "sfx_guanyu_02_qinglong.wav",
         "slash": "举刀蓄雷，青白刀光自上劈落",
     },
     {
         "idx": 3, "style": "liehuo", "title": "烈火金甲", "sub": "烈火金甲 · 怒目焚天",
         "image": "霸气关公_03_烈火金甲.jpg",
-        "cutout": "guanyu_03_liehuo.png",
+        "cutout": "guanyu_03_liehuo.webp",
         "sfx": "sfx_guanyu_03_liehuo.wav",
         "slash": "近景横刀，烈焰刀光横扫全屏",
     },
     {
         "idx": 4, "style": "chitu", "title": "赤兔落日", "sub": "赤兔落日 · 残阳疾风",
         "image": "霸气关公_04_赤兔落日.jpg",
-        "cutout": "guanyu_04_chitu.png",
+        "cutout": "guanyu_04_chitu.webp",
         "sfx": "sfx_guanyu_04_chitu.wav",
         "slash": "横刀策马，残阳刀光自左向右掠过",
     },
     {
         "idx": 5, "style": "leizhan", "title": "青龙雷斩", "sub": "青龙雷斩 · 霹雳刀光",
         "image": "霸气关公_05_青龙雷斩.jpg",
-        "cutout": "guanyu_05_leizhan.png",
+        "cutout": "guanyu_05_leizhan.webp",
         "sfx": "sfx_guanyu_05_leizhan.wav",
         "slash": "举刀劈落，青白雷光自上斩下",
     },
     {
         "idx": 6, "style": "chiyan", "title": "烈焰赤兔", "sub": "烈焰赤兔 · 火马冲锋",
         "image": "霸气关公_06_烈焰赤兔.jpg",
-        "cutout": "guanyu_06_chiyan.png",
+        "cutout": "guanyu_06_chiyan.webp",
         "sfx": "sfx_guanyu_06_chiyan.wav",
         "slash": "策马冲锋，赤焰刀光自左向右横扫",
     },
     {
         "idx": 7, "style": "jinwei", "title": "金龙神威", "sub": "金龙神威 · 金环镇岳",
         "image": "霸气关公_07_金龙神威.jpg",
-        "cutout": "guanyu_07_jinwei.png",
+        "cutout": "guanyu_07_jinwei.webp",
         "sfx": "sfx_guanyu_07_jinwei.wav",
         "slash": "拄刀镇岳，金色刀光自上而下重压",
     },
     {
         "idx": 8, "style": "yuezhan", "title": "月夜斩蛟", "sub": "月夜斩蛟 · 寒月断浪",
         "image": "霸气关公_08_月夜斩蛟.jpg",
-        "cutout": "guanyu_08_yuezhan.png",
+        "cutout": "guanyu_08_yuezhan.webp",
         "sfx": "sfx_guanyu_08_yuezhan.wav",
         "slash": "挥刀上挑，寒蓝刀光自下而上斜斩",
     },
     {
         "idx": 9, "style": "pojun", "title": "残阳破军", "sub": "残阳破军 · 破阵千军",
         "image": "霸气关公_09_残阳破军.jpg",
-        "cutout": "guanyu_09_pojun.png",
+        "cutout": "guanyu_09_pojun.webp",
         "sfx": "sfx_guanyu_09_pojun.wav",
         "slash": "横刀策马，残阳刀光自右向左横扫",
     },
     {
         "idx": 10, "style": "shenwei", "title": "神火天威", "sub": "神火天威 · 金雷焚天",
         "image": "霸气关公_10_神火天威.jpg",
-        "cutout": "guanyu_10_shenwei.png",
+        "cutout": "guanyu_10_shenwei.webp",
         "sfx": "sfx_guanyu_10_shenwei.wav",
         "slash": "近景举刀，金雷刀光自下而上劈天",
     },
@@ -899,7 +899,7 @@ def normalize_custom_slots(raw, canonicalize_guanyu=False):
 MIN_WIN_W, MIN_WIN_H = 120, 90   # 允许手动缩到很小；许愿符等挂件会跟着等比缩小
 
 DEFAULT_CONFIG = {
-    "cfg_version": 21,
+    "cfg_version": 22,
     "update_repo": UPDATE_REPO,     # GitHub 更新仓库（默认已填 Fiy414/xuanzhu，可改成自己的仓库）
     "skin": "auto",                 # 设置界面皮肤：auto 跟随系统 / day 白天版 / night 黑夜版
     "charm_enabled": True,          # 左侧「许愿符」好运挂件（可在设置或右键关闭隐藏）
@@ -949,6 +949,7 @@ DEFAULT_CONFIG = {
     "incense_offset_pct": 0.0,      # 上香仪式垂直位置（相对窗口高度百分比，正数向上、负数向下）
     "border_smoke_enabled": True,   # 边框底部与左右两侧的淡烟雾特效（持续缓慢上浮）
     "border_smoke_density": 0.75,   # 边框烟雾浓淡（0.0–2.0，默认 0.75 表示 75%）
+    "performance_mode": "smooth",   # 性能模式：smooth 流畅 / balanced 均衡 / saver 省电 / minimal 极简（仅一张图片，关闭所有特效与附加挂件）
     "shortcuts": dict(DEFAULT_SHORTCUTS),
     "active_source": "all",
     "topmost": False,
@@ -967,6 +968,55 @@ DEFAULT_CONFIG = {
     "folder_sources": [{"path": str(bundled_guanyu_dir()), "enabled": True}],
     "custom_sources": [],
 }
+
+# ---------------------------------------------------------------- 性能模式
+# 程序当前为 Tkinter + Pillow 的 CPU 软件绘制，无法靠一个开关切到 GPU；
+# 这里通过调节持续动画（边框烟雾 / 关公流光 / 左侧签筒 / 挂件巡检）的刷新间隔来降低 CPU 占用。
+PERF_MODE_KEYS = ("smooth", "balanced", "saver", "minimal")
+PERF_MODE_OPTIONS = (
+    ("smooth", "流畅 · 保持现有效果"),
+    ("balanced", "均衡 · 降低 CPU（推荐）"),
+    ("saver", "省电 · 低占用"),
+    ("minimal", "极简 · 仅一张图片"),
+)
+PERF_TIMINGS = {
+    "smooth": {
+        "smoke_hover": 110, "smoke_idle": 150, "smoke_hidden": 320, "smoke_pause": 320,
+        "fx_hover": 60, "fx_idle": 110, "fx_hidden": 600,
+        "lot_tab": 150, "charm_hover": 380, "charm_house": 380,
+        "tick_busy": 80, "tick_idle": 300,
+    },
+    "balanced": {
+        "smoke_hover": 190, "smoke_idle": 250, "smoke_hidden": 600, "smoke_pause": 520,
+        "fx_hover": 100, "fx_idle": 180, "fx_hidden": 900,
+        "lot_tab": 200, "charm_hover": 380, "charm_house": 480,
+        "tick_busy": 90, "tick_idle": 340,
+    },
+    "saver": {
+        "smoke_hover": 320, "smoke_idle": 430, "smoke_hidden": 1000, "smoke_pause": 880,
+        "fx_hover": 170, "fx_idle": 300, "fx_hidden": 1400,
+        "lot_tab": 300, "charm_hover": 400, "charm_house": 640,
+        "tick_busy": 110, "tick_idle": 420,
+    },
+    # 极简：无任何持续动画/特效，只保留一个悬浮窗和一张图片；tick 也降到 1 秒一次
+    "minimal": {
+        "smoke_hover": 60000, "smoke_idle": 60000, "smoke_hidden": 60000, "smoke_pause": 60000,
+        "fx_hover": 60000, "fx_idle": 60000, "fx_hidden": 60000,
+        "lot_tab": 60000, "charm_hover": 6000, "charm_house": 6000,
+        "tick_busy": 300, "tick_idle": 1000,
+    },
+}
+
+
+def normalize_performance_mode(v):
+    s = str(v or "").strip().lower()
+    return s if s in PERF_TIMINGS else "smooth"
+
+
+def perf_delay(mode, key):
+    m = normalize_performance_mode(mode)
+    tbl = PERF_TIMINGS.get(m) or PERF_TIMINGS["smooth"]
+    return int(tbl.get(key, PERF_TIMINGS["smooth"].get(key, 150)))
 
 # ---------------------------------------------------------------- Windows API
 user32 = ctypes.windll.user32 if sys.platform == "win32" else None
@@ -1225,7 +1275,7 @@ def load_config() -> dict:
                 for k in ("cfg_version", "interval", "width", "height", "opacity", "fit", "frame", "frame_glow",
                           "frame_fixed", "theme_fx", "click_to_wallpaper", "taskbar_click_popup", "show_label", "hover_show_label", "hover_toolbar",
                           "auto_ratio", "locked", "toolbar_actions", "toolbar_order", "custom_slots", "slot_fx", "slot_fx_opacity", "incense_type",
-                          "incense_scale", "incense_offset_pct", "border_smoke_enabled", "border_smoke_density", "shortcuts", "active_source",
+                          "incense_scale", "incense_offset_pct", "border_smoke_enabled", "border_smoke_density", "performance_mode", "shortcuts", "active_source",
                           "skin", "charm_enabled", "lot_enabled", "lot_style", "lot_decks", "lot_daily_limit", "lot_daily_date", "lot_daily_count", "lot_today_records",
                           "charm_daily_limit", "charm_daily_date", "charm_wish_records",
                           "charm_attached_show", "charm_fade_start_h", "charm_fade_total_h", "charm_attached",
@@ -1396,6 +1446,11 @@ def load_config() -> dict:
         cfg["toolbar_order"] = normalize_toolbar_order(cfg.get("toolbar_order"))
         cfg["cfg_version"] = 21
         _CONFIG_NEEDS_SAVE = True
+    # v22 迁移（性能模式）：新增「流畅 / 均衡 / 省电」动画性能模式，旧配置默认「流畅」保持原效果
+    if raw_version < 22:
+        cfg["performance_mode"] = normalize_performance_mode(cfg.get("performance_mode", "smooth"))
+        cfg["cfg_version"] = 22
+        _CONFIG_NEEDS_SAVE = True
     # sanitize
     try:
         cfg["interval"] = max(3, min(3600, int(cfg["interval"])))
@@ -1454,6 +1509,7 @@ def load_config() -> dict:
         cfg["border_smoke_density"] = round(max(0.0, min(2.0, float(cfg.get("border_smoke_density", 0.75)))), 2)
     except Exception:
         cfg["border_smoke_density"] = 0.75
+    cfg["performance_mode"] = normalize_performance_mode(cfg.get("performance_mode", "smooth"))
     if cfg.get("skin") not in ("auto", "day", "night"):
         cfg["skin"] = "auto"
     cfg["charm_enabled"] = bool(cfg.get("charm_enabled", True))
@@ -4637,7 +4693,20 @@ class SettingsDialog(tk.Toplevel):
 
     def _page_effects(self):
         # ============================================================ 特效与挂件
-        inner = self._make_page("effects", "特效与挂件", "霸气关公专属边框、全屏大屏特效、双击上香香型与左侧「许愿符 / 抽签」挂件")
+        inner = self._make_page("effects", "特效与挂件", "性能模式、霸气关公专属边框、全屏大屏特效、双击上香香型与左侧「许愿符 / 抽签」挂件")
+
+        lf = self._make_card(inner, "性能模式（降低占用）",
+                             "当前程序使用 CPU 软件绘制，暂不支持单独切换 GPU；流畅 / 均衡 / 省电只调节烟雾、流光和挂件动画的刷新频率，效果都会保留。极简模式则关闭并隐藏所有特效与附加挂件，只显示一张纯图片，资源占用最低。")
+        self.performance_mode_var = tk.StringVar(
+            value=normalize_performance_mode(self.cfg.get("performance_mode", "smooth")))
+        pm_row = tk.Frame(lf, bg="#f2f2f2")
+        pm_row.pack(fill="x", padx=6, pady=(2, 2))
+        for _pi, (_pkey, _plabel) in enumerate(PERF_MODE_OPTIONS):
+            ttk.Radiobutton(
+                pm_row, text=_plabel, value=_pkey, variable=self.performance_mode_var,
+                command=self._schedule_preview).grid(
+                row=0, column=_pi, sticky="w", padx=(0, 18), pady=2)
+        self._make_hint(lf, "流畅：保持当前细腻动画；均衡：边框烟雾约 4–5 帧/秒；省电：边框烟雾约 2–3 帧/秒、其余动画进一步降频；极简：关闭所有边框/烟雾/流光/关公与全屏特效，隐藏左侧挂件、悬停按钮和文字，只显示当前这一张图片，并停止后台预取与自动轮播（右键仍可换图和打开设置）。极简只临时覆盖，切回其他模式会恢复你原来的特效设置。")
 
         lf = self._make_card(inner, "图源专属特效", "播放「霸气关公」图源时，自动切换专属边框与悬浮火星流光。")
         self.theme_fx_var = tk.BooleanVar(value=bool(self.cfg.get("theme_fx", True)))
@@ -6040,6 +6109,10 @@ class SettingsDialog(tk.Toplevel):
         except Exception:
             cfg["border_smoke_density"] = round(max(0.0, min(2.0, float(cfg.get("border_smoke_density", 0.75)))), 2)
         try:
+            cfg["performance_mode"] = normalize_performance_mode(self.performance_mode_var.get())
+        except Exception:
+            cfg["performance_mode"] = normalize_performance_mode(cfg.get("performance_mode", "smooth"))
+        try:
             cfg["custom_slots"] = normalize_custom_slots([
                 {"name": sv["name"].get().strip()[:24], "path": sv["path"].get().strip(),
                  "sfx": bool(sv["sfx"].get()), "show": bool(sv.get("show").get()) if sv.get("show") is not None else False}
@@ -7004,6 +7077,11 @@ class SettingsDialog(tk.Toplevel):
                     self.cfg["border_smoke_density"] = round(_bsd_r, 2)
                     self.app.cfg["border_smoke_enabled"] = _bs_on_r
                     self.app.cfg["border_smoke_density"] = round(_bsd_r, 2)
+                _pm_r = normalize_performance_mode(d.get("performance_mode", "smooth"))
+                if hasattr(self, "performance_mode_var"):
+                    self.performance_mode_var.set(_pm_r)
+                self.cfg["performance_mode"] = _pm_r
+                self.app.cfg["performance_mode"] = _pm_r
             except Exception:
                 pass
             self.charm_attached_var.set(bool(d.get("charm_attached_show", True)))
@@ -12945,8 +13023,9 @@ class ArtApp:
         self.canvas.bind("<Button-3>", self._on_menu)
         # 自定义快捷键：点击悬浮窗（画窗拿到键盘焦点）后，按键按“设置 → 自定义快捷键”的映射执行
         self.root.bind("<KeyPress>", self._on_key)
+        self._hidden_hotkey_job = None
         try:
-            self.root.after(300, self._hidden_hotkey_poll)
+            self._hidden_hotkey_job = self.root.after(300, self._hidden_hotkey_poll)
         except Exception:
             pass
         self._bind_canvas_keys()
@@ -12978,6 +13057,8 @@ class ArtApp:
     # ---------- 大屏特效图集预热：启动后每次空闲预载 1 套，点击换图时大屏特效零等待
     def _prewarm_showcase_next(self):
         try:
+            if self._minimal_mode():
+                return
             if getattr(self, "overlay_active", False):
                 # 大屏特效正在播放时不预热图集，避免主线程被大图加载卡住造成跳帧
                 try:
@@ -13284,6 +13365,10 @@ class ArtApp:
                     pass
         except Exception:
             pass
+        if not bool(getattr(self, "hidden", False)):
+            # 窗口可见时画布本身就能接收快捷键，无需每 90ms 轮询全局按键（省 CPU）
+            self._hidden_hotkey_job = None
+            return
         try:
             self._hidden_hotkey_job = self.root.after(90, self._hidden_hotkey_poll)
         except Exception:
@@ -13396,6 +13481,19 @@ class ArtApp:
             self._cancel_incense_ritual()
         self._incense_preview_active = False
         W, H = max(80, self.win_w), max(60, self.win_h)
+        if self._minimal_mode():
+            pic = Image.new("RGB", (W, H), (18, 18, 20))
+            d = ImageDraw.Draw(pic)
+            f1 = get_font(max(12, int(H * 0.060)), True)
+            d.text((W / 2, H / 2 - 6), text, font=f1, fill=(232, 228, 220), anchor="mm")
+            if sub:
+                f2 = get_font(max(9, int(H * 0.040)))
+                d.text((W / 2, H / 2 + int(H * 0.080) + 2), sub, font=f2, fill=(150, 148, 145), anchor="mm")
+            self.tk_img = ImageTk.PhotoImage(pic)
+            self._clean_card = None
+            self.canvas.delete("all")
+            self._main_img_id = self.canvas.create_image(0, 0, anchor="nw", image=self.tk_img)
+            return
         style = self._current_frame()
         b = self._frame_b(W, H)
         iw, ih = max(40, W - 2 * b), max(40, H - 2 * b)
@@ -13431,6 +13529,23 @@ class ArtApp:
         if base is None:
             return
         W, H = max(80, self.win_w), max(60, self.win_h)
+        if self._minimal_mode():
+            # 极简模式：窗口里只放这一张图片，无边框、无文字、无烟雾/流光/粒子
+            try:
+                card = ImageOps.fit(base, (W, H), Image.LANCZOS, centering=(0.5, 0.42))
+            except Exception:
+                card = base.resize((W, H), Image.BILINEAR)
+            if card.mode != "RGB":
+                card = card.convert("RGB")
+            self._clean_card = None
+            self.tk_img = ImageTk.PhotoImage(card)
+            self.canvas.delete("all")
+            self._main_img_id = self.canvas.create_image(0, 0, anchor="nw", image=self.tk_img)
+            try:
+                self._fx_sync()
+            except Exception:
+                pass
+            return
         style = self._current_frame()
         b = self._frame_b(W, H)
         iw, ih = max(40, W - 2 * b), max(40, H - 2 * b)
@@ -13465,6 +13580,8 @@ class ArtApp:
 
     def _prewarm_incense_assets(self):
         """启动后在后台预解码两张透明素材，首次双击上香时不用等 PNG 解码。"""
+        if self._minimal_mode():
+            return
         def _worker():
             try:
                 self._incense_raw_asset("ritual_hands.png", (0, 0, 1254, 1661))
@@ -14766,7 +14883,79 @@ class ArtApp:
             return self._border_smoke_finish(self._composite_incense_layer(base, canvas))
         return self._border_smoke_finish(canvas)
 
+    def _perf_delay(self, key):
+        """按当前性能模式返回某个持续动画的刷新间隔（毫秒）。"""
+        return perf_delay(getattr(self, "cfg", {}).get("performance_mode", "smooth"), key)
+
+    def _minimal_mode(self):
+        """是否处于极简模式：只显示一个悬浮窗 + 当前这一张图片，关闭并隐藏所有特效与附加挂件。"""
+        return normalize_performance_mode(getattr(self, "cfg", {}).get("performance_mode", "smooth")) == "minimal"
+
+    def _apply_minimal_transition(self, was_minimal, allow_engine=False):
+        """进入/离开极简模式时收尾：收起浮层、清缓存、停后台预取；不改动用户保存的特效开关。"""
+        now_min = self._minimal_mode()
+        if now_min:
+            try:
+                if self.bar_visible or getattr(self, "bar_win", None) is not None:
+                    self.hide_bar()
+            except Exception:
+                pass
+            try:
+                self.hide_info()
+            except Exception:
+                pass
+            try:
+                self._hide_toast()
+            except Exception:
+                pass
+            try:
+                if getattr(self, "overlay", None) is not None:
+                    self.overlay.finish()
+            except Exception:
+                pass
+            self.overlay = None
+            self.overlay_active = False
+            self._pending_after = None
+            if not allow_engine:
+                if getattr(self, "engine", None) is not None:
+                    self.engine.stop()
+                self.waiting_next = False
+                if self.current is not None:
+                    self.items = [self.current]
+                    self.pos = 0
+            self._showcase_cache = {}
+            self._incense_raw_cache = {}
+            self._fx_boost = 0.0
+            try:
+                self._fx_sync()
+            except Exception:
+                pass
+            try:
+                self._charms_apply_enabled()
+            except Exception:
+                pass
+            try:
+                trim_working_set()
+            except Exception:
+                pass
+        elif was_minimal:
+            # 离开极简：恢复用户原来的特效、挂件与轮播；render() 会重建边框/烟雾/流光
+            self._fx_boost = 0.0
+            self.hovering = False
+            try:
+                eng = getattr(self, "engine", None)
+                if eng is None or getattr(getattr(eng, "stop_event", None), "is_set", lambda: False)():
+                    self.engine = Engine(self.cfg)
+            except Exception:
+                pass
+            try:
+                self._charms_apply_enabled()
+            except Exception:
+                pass
+
     def _border_smoke_on(self):
+        if self._minimal_mode():
+            return False
         if not bool(self.cfg.get("border_smoke_enabled", True)):
             return False
         try:
@@ -14884,7 +15073,7 @@ class ArtApp:
                     wave = math.sin(frac * 7.0 + t_abs * 0.22 + jlayer * 1.8) * H * 0.007
                     pts.append((x, H - b - 7 - 5 * jlayer + wave))
                 if len(pts) >= 2:
-                    md.line(pts, fill=fillv, width=max(4, int(H * wfrac)), joint="curve")
+                    md.line(pts, fill=fillv, width=max(4, int(H * wfrac)))
             # E) 沿左右两侧往上爬的连续烟带（越往上越淡，由烟团和 gate 一起收淡）
             for left in (True, False):
                 for j in range(2):
@@ -14896,7 +15085,7 @@ class ArtApp:
                         bx += wave * W * (0.010 + 0.016 * frac)
                         pts.append((bx, yy))
                     if len(pts) >= 2:
-                        md.line(pts, fill=(34 + 8 * j), width=max(4, int(W * 0.062)), joint="curve")
+                        md.line(pts, fill=(34 + 8 * j), width=max(4, int(W * 0.062)))
             for alpha, x, y, rx, ry, front in puffs:
                 if y + ry < 0 or y - ry > H:
                     continue
@@ -14910,7 +15099,8 @@ class ArtApp:
             mask = mask.filter(ImageFilter.GaussianBlur(max(3.0, W * 0.028)))
             # 浓淡曲线：50% 已看得出烟，100% 雾感明显，200% 变成能隐约看到轮廓的大雾
             factor = min(1.0, max(0.0, 0.60 * dens + 0.10 * dens * dens))
-            mask = mask.point(lambda v: int(min(255, v * factor)))
+            _lut = [int(min(255, v * factor)) for v in range(256)]
+            mask = mask.point(_lut)
             veil_amt = max(0.0, 0.08 * dens + 0.105 * dens * dens)
             if veil_amt > 0.01:
                 gw, gh = max(24, W // 12), max(36, H // 12)
@@ -14959,10 +15149,12 @@ class ArtApp:
         delay = None
         try:
             if self._border_smoke_on() and getattr(self, "_clean_card", None) is not None:
-                if (self.hidden or getattr(self, "_incense_active", False)
+                if self.hidden:
+                    delay = self._perf_delay("smoke_hidden")
+                elif (getattr(self, "_incense_active", False)
                         or getattr(self, "_incense_preview_active", False)
                         or getattr(self, "overlay_active", False)):
-                    delay = 320
+                    delay = self._perf_delay("smoke_pause")
                 else:
                     card = self._draw_border_smoke(self._clean_card, time.time())
                     self.tk_img = ImageTk.PhotoImage(card)
@@ -14971,7 +15163,7 @@ class ArtApp:
                             self.canvas.itemconfig(self._main_img_id, image=self.tk_img)
                     except Exception:
                         pass
-                    delay = 110 if self.hovering else 150
+                    delay = self._perf_delay("smoke_hover" if self.hovering else "smoke_idle")
         except Exception:
             delay = None
         finally:
@@ -14984,6 +15176,8 @@ class ArtApp:
                 self._smoke_job_running = False
 
     def _fx_theme_on(self):
+        if self._minimal_mode():
+            return False
         return bool(self.cfg.get("theme_fx", True)) and item_theme(getattr(self, "current", None)) == THEME_GUANYU
 
     def _fx_sync(self):
@@ -15145,15 +15339,15 @@ class ArtApp:
         try:
             if bool(getattr(self, "fx_active", False)) and bool(self.cfg.get("theme_fx", True)):
                 if self.hidden:
-                    delay = 600          # 窗口隐藏到托盘时暂停绘制，只低频等恢复；打开设置时特效照常运行
+                    delay = self._perf_delay("fx_hidden")   # 窗口隐藏到托盘时暂停绘制，只低频等恢复；打开设置时特效照常运行
                 else:
                     if (self.win_w, self.win_h) != getattr(self, "fx_size", None) or not self.canvas.find_withtag("fx"):
                         self._fx_sync()
                     else:
-                        # 鼠标悬停时约 16fps 顺滑；平时闲置约 9fps，火星流光仍可见但 CPU 占用极低
+                        # 刷新频率随性能模式变化：流畅约 16fps / 9fps，均衡与省电逐级降频
                         dt = 0.060 if self.hovering else 0.110
                         self._fx_draw(dt)
-                    delay = 60 if self.hovering else 110
+                    delay = self._perf_delay("fx_hover" if self.hovering else "fx_idle")
         except Exception:
             delay = None
         finally:
@@ -15200,6 +15394,12 @@ class ArtApp:
         if len(self.items) > 160:
             self.items = self.items[-80:]
             self.pos = len(self.items) - 1
+        if self._minimal_mode() and self.engine is not None:
+            # 极简只要这一张：拿到后立刻停掉后台预取线程，不再占用 CPU/内存
+            try:
+                self.engine.stop()
+            except Exception:
+                pass
         return True
 
     def next_image(self, announce=False):
@@ -15209,6 +15409,9 @@ class ArtApp:
             if announce:
                 self._show_image_info()
             return
+        if self.engine is None or getattr(getattr(self.engine, "stop_event", None), "is_set", lambda: False)():
+            # 从极简手动换图或切回其它模式后，后台流水线曾被停止：按需重新启动
+            self.engine = Engine(self.cfg)
         for _ in range(4):
             item = self.engine.pop() if self.engine else None
             if item is None:
@@ -15360,6 +15563,8 @@ class ArtApp:
         return " · ".join(p for p in parts if p)
 
     def _show_image_info(self, item=None, hold=5.0):
+        if self._minimal_mode():
+            return
         try:
             text = self._image_info_text(item)
             if not text:
@@ -15440,6 +15645,11 @@ class ArtApp:
                     save_config(self.cfg)
                 except Exception:
                     pass
+                if self._minimal_mode() and self.engine is not None:
+                    try:
+                        self.engine.stop()
+                    except Exception:
+                        pass
                 return
             if isinstance(self.cfg.get("manual_current"), dict):
                 # 手动固定的图片文件被删/移走了：解除锁定并回到普通图源加载
@@ -15693,11 +15903,29 @@ class ArtApp:
             self.root.withdraw()
         except Exception:
             pass
+        try:
+            if getattr(self, "_hidden_hotkey_job", None):
+                self.root.after_cancel(self._hidden_hotkey_job)
+        except Exception:
+            pass
+        self._hidden_hotkey_job = None
+        self._hidden_hk_was_down = False
+        try:
+            self._hidden_hotkey_job = self.root.after(90, self._hidden_hotkey_poll)
+        except Exception:
+            pass
         trim_working_set()
         self._tray_notify(f"{APP_NAME}已消失到任务栏，点任务栏小图标即可重新显示。")
 
     def show_window(self):
         self.hidden = False
+        try:
+            if getattr(self, "_hidden_hotkey_job", None):
+                self.root.after_cancel(self._hidden_hotkey_job)
+        except Exception:
+            pass
+        self._hidden_hotkey_job = None
+        self._hidden_hk_was_down = False
         try:
             self.root.deiconify()
             self.root.lift()
@@ -15725,8 +15953,8 @@ class ArtApp:
             bw = max(1, int(self.cfg.get("charm_base_w") or 440))
             bh = max(1, int(self.cfg.get("charm_base_h") or 310))
             s = min(ww / float(bw), wh / float(bh))
-            # 许愿符宁可保持原尺寸也不跟着窄窗口缩小：最低 1.0 倍，窗口变大时才按比例放大
-            s = max(1.0, min(2.0, round(s * 20.0) / 20.0))
+            # 许愿符与左侧挂件都跟随悬浮窗尺寸同步缩放：窗口变小也一起缩，窗口变大也一起放大（0.35–2.0 倍）
+            s = max(0.35, min(2.0, round(s * 20.0) / 20.0))
         except Exception:
             s = 1.0
         return {
@@ -15855,7 +16083,7 @@ class ArtApp:
         except Exception:
             pass
         try:
-            self.root.after(380, self._charms_housekeeping_loop)
+            self.root.after(self._perf_delay("charm_house"), self._charms_housekeeping_loop)
         except Exception:
             pass
         try:
@@ -16696,7 +16924,7 @@ class ArtApp:
         try:
             if getattr(self, "_lot_tab_anim_job", None):
                 return
-            self._lot_tab_anim_job = self.root.after(150, self._lot_tab_anim_tick)
+            self._lot_tab_anim_job = self.root.after(self._perf_delay("lot_tab"), self._lot_tab_anim_tick)
         except Exception:
             self._lot_tab_anim_job = None
 
@@ -16716,7 +16944,7 @@ class ArtApp:
         except Exception:
             pass
         try:
-            self._lot_tab_anim_job = self.root.after(150, self._lot_tab_anim_tick)
+            self._lot_tab_anim_job = self.root.after(self._perf_delay("lot_tab"), self._lot_tab_anim_tick)
         except Exception:
             self._lot_tab_anim_job = None
 
@@ -19059,8 +19287,9 @@ class ArtApp:
             pass
 
     def _charms_apply_enabled(self):
-        charm_on = bool(self.cfg.get("charm_enabled", True))
-        lot_on = bool(self.cfg.get("lot_enabled", True))
+        minimal = self._minimal_mode()
+        charm_on = bool(self.cfg.get("charm_enabled", True)) and not minimal
+        lot_on = bool(self.cfg.get("lot_enabled", True)) and not minimal
         self._charm_enabled = charm_on
         self._lot_enabled = lot_on
         new_style = normalize_lot_style(self.cfg.get("lot_style"))
@@ -19135,7 +19364,11 @@ class ArtApp:
         except Exception:
             pass
         try:
-            self.root.after(380, self._charms_housekeeping_loop)
+            if bool(getattr(self, "_charm_tab_visible", False)) or bool(getattr(self, "hovering", False)):
+                _hd = self._perf_delay("charm_hover")
+            else:
+                _hd = self._perf_delay("charm_house")
+            self.root.after(_hd, self._charms_housekeeping_loop)
         except Exception:
             pass
 
@@ -19285,7 +19518,8 @@ class ArtApp:
             return
         try:
             sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-            style = self._current_frame()
+            minimal = self._minimal_mode()
+            style = "minimal" if minimal else self._current_frame()
             ratio = base.width / max(1, base.height)
             base_w = max(MIN_WIN_W, min(1600, int(self.cfg.get("width", 440))))
             base_h = max(MIN_WIN_H, min(1200, int(self.cfg.get("height", 310))))
@@ -19295,6 +19529,8 @@ class ArtApp:
             fixed_b = self.cfg.get("frame_fixed", 0)
 
             def fw_(w, h):
+                if minimal:
+                    return 0
                 return frame_width_fixed(style, w, h, fixed_b)
 
             def dims_for_width(w):
@@ -19475,11 +19711,14 @@ class ArtApp:
                 ratio = self.current_base.width / max(1, self.current_base.height)
             elif self.win_h > 0:
                 ratio = self.win_w / max(1, self.win_h)
-            b = self._frame_b()
-            if not self.cfg.get("frame_fixed"):
-                # 从这次手动缩放开始，把边框厚度锁定为“最开始”的宽度，窗口拉多大边框都不变粗
-                self.cfg["frame_fixed"] = int(b)
-                dbg(f"frame_fixed locked at {b}px (zone={zone}, win={self.win_w}x{self.win_h})")
+            if self._minimal_mode():
+                b = 0
+            else:
+                b = self._frame_b()
+                if not self.cfg.get("frame_fixed"):
+                    # 从这次手动缩放开始，把边框厚度锁定为“最开始”的宽度，窗口拉多大边框都不变粗
+                    self.cfg["frame_fixed"] = int(b)
+                    dbg(f"frame_fixed locked at {b}px (zone={zone}, win={self.win_w}x{self.win_h})")
             self._resize = {
                 "zone": zone, "ratio": ratio, "b": b,
                 "iw": max(40, self.win_w - 2 * b), "ih": max(40, self.win_h - 2 * b),
@@ -19604,7 +19843,8 @@ class ArtApp:
             self.cfg["width"], self.cfg["height"] = self.win_w, self.win_h
             if self._resize:
                 # 把本次缩放的固定边框厚度写盘，之后换图 / 自动比例也用这个厚度
-                self.cfg["frame_fixed"] = int(self._resize.get("b") or 0)
+                if not self._minimal_mode():
+                    self.cfg["frame_fixed"] = int(self._resize.get("b") or 0)
                 self._resize = None
             try:
                 save_config(self.cfg)
@@ -19615,6 +19855,8 @@ class ArtApp:
 
     def _handle_wallpaper_click(self):
         """壁纸点击手势识别：单击隐藏/显示左侧挂件，双击触发上香祈福。"""
+        if self._minimal_mode():
+            return
         try:
             now = time.time()
             if now - float(getattr(self, "_click_seq_last", 0.0)) > 0.72:
@@ -19861,7 +20103,7 @@ class ArtApp:
         self.render()
         self.last_advance = time.time()
         self.update_toolbar_labels()
-        if bool(self.cfg.get("slot_fx", True)):
+        if bool(self.cfg.get("slot_fx", True)) and not self._minimal_mode():
             # 大屏特效期间先不显示来源条/提示；等特效播完再由 _tick 弹出来源信息
             self._pending_after = (item, f"已换成：{name}（已暂停轮播；右键「继续轮播」继续）")
             self.play_slot_show(item, s)
@@ -19910,7 +20152,7 @@ class ArtApp:
         self.render()
         self.last_advance = time.time()
         self.update_toolbar_labels()
-        if bool(self.cfg.get("slot_fx", True)):
+        if bool(self.cfg.get("slot_fx", True)) and not self._minimal_mode():
             self._pending_after = (item, f"霸气关公 · {meta['title']}（{meta['sub']}；已暂停轮播）")
             self.play_slot_show(item, {"path": path, "sfx": True, "guanyu_style": meta["style"]}, opacity=opacity)
         else:
@@ -19932,6 +20174,8 @@ class ArtApp:
     def play_slot_show(self, item, slot, opacity=None):
         """全屏霸气弹出特效（只在手动换图时调用）：透明浮层只显示对应关公抠像 + 礼物特效，不压暗桌面。
         4 张现代关公各用自己那张图的透明抠像、自己的刀光动作轨迹与配色音效；其它自定义图片用金色相框卡片。"""
+        if self._minimal_mode():
+            return
         try:
             if getattr(self, "overlay", None) is not None:
                 self.overlay.finish()
@@ -19946,11 +20190,11 @@ class ArtApp:
                 style = guanyu_style_for(item=item, slot=slot, path=slot.get("path"),
                                          name=(slot.get("name") or ""), title=(getattr(item, "title", "") or ""))
                 meta = guanyu_show_by_style(style)
-                cut_name = meta["cutout"] if meta else "guanyu_02_qinglong.png"
+                cut_name = meta["cutout"] if meta else "guanyu_02_qinglong.webp"
                 sfx_name = meta["sfx"] if meta else "sfx_guanyu_show.wav"
                 cut = asset_file(cut_name)
                 if not cut:
-                    cut = asset_file("guanyu_02_qinglong.png") or asset_file("guanyu_cutout.png")
+                    cut = asset_file("guanyu_02_qinglong.webp") or asset_file("guanyu_cutout.webp")
                 if cut and not os.path.isfile(cut):
                     cut = None
             sfx = asset_file(sfx_name) if bool(slot.get("sfx", True)) else None
@@ -19994,6 +20238,9 @@ class ArtApp:
 
     def toast(self, text, ms=1800):
         try:
+            if self._minimal_mode():
+                self._hide_toast()
+                return
             self.toast_label.config(text=text)
             self.toast_label.place(relx=0.5, rely=1.0, y=-14, anchor="s")
             self.toast_label.lift()
@@ -20076,7 +20323,7 @@ class ArtApp:
 
     # ---------- toolbar / settings
     def show_bar(self):
-        if self.hidden or getattr(self, "overlay_active", False) or getattr(self, "bar_win", None) is None:
+        if self.hidden or self._minimal_mode() or getattr(self, "overlay_active", False) or getattr(self, "bar_win", None) is None:
             return
         if not self.bar_visible:
             self.bar_visible = True
@@ -20137,6 +20384,7 @@ class ArtApp:
 
     def apply_config(self, new_cfg, restore_paused=None, restore_pinned=None):
         old_cfg = self.cfg
+        was_minimal = self._minimal_mode()
         if restore_paused is None:
             was_paused = bool(new_cfg.get("paused", self.paused))
         else:
@@ -20223,6 +20471,8 @@ class ArtApp:
         self.last_advance = time.time()
         self.update_toolbar_labels()
         try:
+            self._apply_minimal_transition(was_minimal,
+                                           allow_engine=bool(self._minimal_mode() and self.current is None))
             self._charms_apply_enabled()
             self._charm_place_tab(force=True)
             self._charms_reflow()
@@ -20235,6 +20485,8 @@ class ArtApp:
         """设置窗口里的每次改动：立刻把效果预览到悬浮窗，但不保存到磁盘；点“取消”由 cancel_preview 还原。"""
         try:
             old = self.cfg
+            was_minimal = self._minimal_mode()
+            source_changed = False
             self.cfg = copy.deepcopy(new_cfg)
             self.cfg["shortcuts"] = normalize_shortcuts(self.cfg.get("shortcuts"))
             set_frame_glow(bool(self.cfg.get("frame_glow", True)))
@@ -20252,6 +20504,7 @@ class ArtApp:
                 self.hide_bar()
             # 图源（文件夹启用 / 当前播放 / 在线源）变了 → 静默重建图片流水线，当前画面先保留
             if _source_signature(old) != _source_signature(self.cfg):
+                source_changed = True
                 if self.engine:
                     self.engine.stop()
                 self.engine = Engine(self.cfg)
@@ -20267,6 +20520,8 @@ class ArtApp:
             self._bind_canvas_keys()
             self.update_toolbar_labels()
             try:
+                self._apply_minimal_transition(was_minimal,
+                                               allow_engine=bool(self._minimal_mode() and source_changed))
                 self._charms_apply_enabled()
             except Exception:
                 pass
@@ -20277,6 +20532,7 @@ class ArtApp:
         """设置里点了“取消”或关掉窗口：只还原预览期间改过的设置，不打断当前画面和原来的暂停状态。"""
         try:
             preview_cfg = self.cfg
+            was_minimal = self._minimal_mode()
             was_paused = bool(self.paused) if restore_paused is None else bool(restore_paused)
             was_pinned = bool(self.pinned) if restore_pinned is None else bool(restore_pinned)
             self.cfg = copy.deepcopy(orig_cfg)
@@ -20334,6 +20590,8 @@ class ArtApp:
             self.last_advance = time.time()
             self.update_toolbar_labels()
             try:
+                self._apply_minimal_transition(was_minimal,
+                                               allow_engine=bool(self._minimal_mode() and source_changed))
                 self._charms_apply_enabled()
                 self._charm_place_tab(force=True)
                 self._charms_reflow()
@@ -20368,7 +20626,7 @@ class ArtApp:
                 pass
 
     def _tick(self):
-        resume_delay = 300   # 空闲省电：没悬停 / 没弹条 / 没特效时每 0.3 秒醒一次（原来 0.12 秒）
+        resume_delay = self._perf_delay("tick_idle")   # 空闲省电：按性能模式降低唤醒频率（流畅 0.3 秒 / 均衡 0.34 秒 / 省电 0.42 秒）
         try:
             self._drain_msgs()
             # 等待的下一张到了吗
@@ -20382,9 +20640,9 @@ class ArtApp:
                             and not self.loading_error_shown):
                         self.loading_error_shown = True
                         self.render_loading("暂时没加载出图片", self.engine.last_error + " · 正在自动重试")
-            # 自动轮播（暂停或定格时都不轮播）
+            # 自动轮播（暂停或定格时都不轮播；极简模式只保留当前这一张，不自动轮播）
             if (self.current is not None and not self.paused and not self.pinned
-                    and not self.waiting_next):
+                    and not self.waiting_next and not self._minimal_mode()):
                 if time.time() - self.last_advance >= int(self.cfg.get("interval", 20)):
                     self.next_image()
             # 鼠标悬停状态：按设置显示/隐藏文字与快捷按钮栏
@@ -20401,10 +20659,12 @@ class ArtApp:
                               and (br[0] - 2 <= px <= br[2] + 2) and (br[1] - 2 <= py <= br[3] + 2))
                 if inside != self.hovering:
                     self.hovering = inside
-                    if (self.current_base is not None and not self.cfg.get("show_label", False)
+                    if (self.current_base is not None and not self._minimal_mode()
+                            and not self.cfg.get("show_label", False)
                             and self.cfg.get("hover_show_label", False)):
                         self.render()
                 want_bar = ((inside or inside_bar) and bool(self.cfg.get("hover_toolbar", True))
+                            and not self._minimal_mode()
                             and bool(self._action_btns) and not self.modal_open
                             and not getattr(self, "overlay_active", False))
                 if want_bar:
@@ -20450,14 +20710,17 @@ class ArtApp:
             # 拖动缩放时被节流的最后一帧，补画出来
             if self._resize_draw_pending and self._mode == "resize":
                 self._live_resize_render(force=True)
-            # 有交互 / 有浮层时保持灵敏，空闲时降到 0.3 秒一次
-            busy = (self.hovering or self.bar_visible or bool(getattr(self, "_info_visible", False))
-                    or self.waiting_next or self._mode is not None
-                    or bool(getattr(self, "overlay_active", False))
-                    or getattr(self, "_pending_after", None) is not None
-                    or bool(getattr(self, "_resize_draw_pending", False))
-                    or bool(getattr(self, "_charm_busy", False)))
-            resume_delay = 80 if busy else 300
+            # 有交互 / 有浮层时保持灵敏，空闲时按性能模式降低唤醒频率；极简模式始终用最低频率
+            if self._minimal_mode():
+                busy = False
+            else:
+                busy = (self.hovering or self.bar_visible or bool(getattr(self, "_info_visible", False))
+                        or self.waiting_next or self._mode is not None
+                        or bool(getattr(self, "overlay_active", False))
+                        or getattr(self, "_pending_after", None) is not None
+                        or bool(getattr(self, "_resize_draw_pending", False))
+                        or bool(getattr(self, "_charm_busy", False)))
+            resume_delay = self._perf_delay("tick_busy" if busy else "tick_idle")
         except Exception:
             pass
         finally:
